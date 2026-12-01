@@ -1,0 +1,204 @@
+# AGENTS.md
+
+Context for AI coding agents working on this repository. Read this before changing code.
+
+## What this is
+
+**DivFuzz** — a diversity-based hybrid fuzzer for Ethereum smart contracts, built on top of
+[Confuzzius](https://github.com/mauriciojuhlig/confuzzius). It combines a genetic algorithm
+(GA) with symbolic execution, and adds a "DivFuzz" diversity engine that rewards individuals
+for covering branches the rest of the population misses.
+
+This is a research artifact (paper codebase). Expect long-running fuzzing jobs, JSON result
+artifacts, and report/plot generation scripts rather than a packaged library.
+
+## Tech stack
+
+- **Language**: Python 3 (written against ~3.8; see `fuzzer/requirements.txt`).
+- **EVM emulation**: `py-evm==0.3.0a1`.
+- **Solver**: `z3-solver==4.8.5.0` (also installed system-wide, see Installation).
+- **Solidity compiler**: `solc` via `py-solc-x==1.1.1` (default in examples: `v0.4.26`, `--evm byzantium`).
+- **Reports**: a Go program (`utils/generate-report-csv.go`) emits CSV aggregates, then Python
+  (`utils/plot.py`) draws matplotlib/seaborn plots. `utils/report.py` is a pandas-based analyzer.
+- **Container**: `Dockerfile` (`python:3.8-bullseye`, pinned to `linux/amd64`) installs the pip
+  deps and bakes `solc v0.4.26` into `~/.solcx`. `docker-compose.yml` mounts the repo at `/app`;
+  the `fuzz`/`confuzzius`/`divfuzz` wrappers run it.
+
+No test framework, linter, or build system is configured. There is no `setup.py`/`pyproject.toml`.
+
+## Repository layout
+
+```
+fuzzer/                  # the fuzzer (run from repo root: python3 fuzzer/main.py ...)
+  main.py                # CLI entrypoint, arg parsing, top-level Fuzzer driver
+  engine/                # evolutionary engines + operators
+    engine.py            # classic GA engine (Confuzzius)
+    divfuzz_engine.py    # DivFuzz diversity engine
+    components/          # Generator, Individual, Population
+    operators/           # selection / crossover / mutation (incl. diversity_* variants)
+    fitness/             # fitness_function + branch/data-dependency coverage
+    analysis/            # symbolic taint analysis, execution-trace analysis
+    environment/         # FuzzingEnvironment (shared run state)
+    plugin_interfaces/   # abstract Selection / Crossover / Mutation / Analysis
+  evm/                   # InstrumentedEVM (py-evm wrapper) + storage emulation + .block fixtures
+  detectors/             # vulnerability detectors (reentrancy, overflow, selfdestruct, ...)
+  utils/                 # settings.py, utils.py, source_map.py, control_flow_graph.py
+  COLLABORATIVE_USAGE.md # DivFuzz engine usage notes (see caveat below)
+  requirements.txt
+utils/                   # orchestration + reporting (NOT part of the fuzzer package)
+  batch_invoker.py       # sequential batch runner over a JSON config
+  parallel_batch_runner.py # threaded multicore batch runner
+  solidity_parser.py     # extract {file, contracts} config from a folder of .sol files
+  report.py              # pandas coverage analysis
+  generate-report-csv.go # aggregate result JSONs -> CSV (Go)
+  plot.py                # plot CSVs -> PNG
+  report.sh              # one-shot: go run generate-report-csv.go && python3 plot.py
+  vulnerability_report*.py
+examples/                # sample contracts/projects (RemiCoin, TokenSale, SWC, Harvey, ILF, ...)
+dataset/curated/         # curated vulnerable contracts grouped by vulnerability class
+results/                 # fuzzing output JSONs, split by algorithm: results/<algo>/<file>.json
+conference_results_*/    # generated report artifacts (CSVs, PNGs)
+online-datasets/         # downloaded datasets (gitignored)
+Dockerfile               # python:3.8-bullseye (linux/amd64) + pip deps + solc v0.4.26 in ~/.solcx
+docker-compose.yml       # service `fuzzer`, repo mounted at /app
+.dockerignore            # keeps results/, online-datasets, .git out of the build context
+fuzz                     # docker wrapper: `docker compose run --rm fuzzer ...` (pass --algorithm)
+confuzzius               # ./fuzz --algorithm confuzzius
+divfuzz                  # ./fuzz --algorithm divfuzz
+```
+
+## Installation
+
+```sh
+# system deps
+sudo apt install solc              # or build solc 0.4.26 from releases
+# z3 4.8.5 built with --python (see README.md), or pip install z3-solver==4.8.5.0
+cd fuzzer && pip install -r requirements.txt
+```
+
+`Dockerfile` bundles all of this (Python, z3, solc). On macOS prefer it over a native install:
+
+```sh
+docker compose build          # once, or after Dockerfile changes
+docker compose run --rm fuzzer -s examples/RemiCoin/contracts/RemiCoin.sol -c RemiCoin \
+    --solc v0.4.26 --evm byzantium -g 20
+```
+
+The image is pinned to `linux/amd64` because the v0.4.26 solc static binary has no arm64
+build. On Apple Silicon, colima installs `qemu-x86_64` binfmt on `colima start` (add
+`--vz-rosetta` for faster amd64 emulation).
+
+## Running
+
+Single-contract fuzzing (from the **repo root** — `main.py` relies on `fuzzer/` being the
+script dir on `sys.path`):
+
+```sh
+# Confuzzius GA
+python3 fuzzer/main.py -s examples/RemiCoin/contracts/RemiCoin.sol -c RemiCoin \
+    --solc v0.4.26 --evm byzantium -g 20 --algorithm confuzzius
+
+# DivFuzz diversity engine
+python3 fuzzer/main.py -s examples/TokenSale/contracts/TokenSale.sol -c TokenSale \
+    --solc v0.4.26 --evm byzantium --algorithm divfuzz -dw 1.2 -bw 0.8 -t 30
+```
+
+Through Docker (same flags; each call is its own container, safe to run in parallel):
+
+```sh
+./confuzzius -s examples/RemiCoin/contracts/RemiCoin.sol -c RemiCoin \
+    --solc v0.4.26 --evm byzantium -g 20
+./divfuzz -s examples/TokenSale/contracts/TokenSale.sol -c TokenSale \
+    --solc v0.4.26 --evm byzantium -t 30 -dw 1.2 -bw 0.8 --diversity 1
+# parallel: give each run a distinct -r so the stale-file cleanup can't race
+./divfuzz -s a.sol -c A -t 60 -r results/divfuzz & \
+./confuzzius -s b.sol -c B -t 60 -r results/confuzzius & wait
+```
+
+`./fuzz` is the no-default-algorithm wrapper. Each wrapper is just
+`docker compose run --rm --no-deps fuzzer "$@"`, with the repo mounted at `/app`.
+
+Key flags (`fuzzer/main.py:launch_argument_parser`):
+- `-s/--source` **or** `-a/--abi` (mutually exclusive, one required)
+- `-c/--contract` name (source mode) or `0x...` address (ABI/remote mode)
+- `-g/--generations` **or** `-t/--timeout` (mutually exclusive)
+- `-n/--population-size`, `-pc`, `-pm`
+- `--algorithm {confuzzius,divfuzz}`
+- `--data-dependency 0|1`, `--diversity 0|1`, `--constraint-solving 0|1`,
+  `--environmental-instrumentation 0|1`
+- DivFuzz weights: `-dw/--data-dependency-weight`, `-bw/--branch-weight`, `-uw/--unique-branch-weight`
+- `-r/--results` output folder or `.json`; `--seed`; `--cfg` (emit CFG PDF); `-v`
+
+VS Code launch configs (`.vscode/launch.json`) are the canonical examples for Confuzzius,
+DivFuzz, batch runners, and reports.
+
+## Batch fuzzing
+
+1. `utils/solidity_parser.py <folder> --json --output config.json` extracts a config:
+   `[{"file": "...", "contracts": [{"name": "...", "annotations": {...}}]}]`.
+2. Run it:
+   ```sh
+   # sequential
+   python3 utils/batch_invoker.py config.json --algorithm divfuzz --solc v0.4.26 --evm byzantium ...
+   # parallel (threads; each task is a subprocess)
+   python3 utils/parallel_batch_runner.py config.json <base_path> --algorithm divfuzz ...
+   ```
+   Both write to `results/<algorithm>/<source-with-dashes>.json`. Extra args are forwarded
+   verbatim to `fuzzer/main.py`.
+
+## Results format
+
+Each result file is a JSON object keyed by contract name, with:
+`errors`, `generations` (list of `{generation, time, total_transactions,
+unique_transactions, code_coverage, branch_coverage}`), `transactions`, `code_coverage`,
+`branch_coverage`, `execution_time`, `memory_consumption`, `address_under_test`, `seed`,
+`tag`, `algorithm`. The report pipeline and Go generator read exactly these fields — keep
+them stable.
+
+## Reporting pipeline
+
+```sh
+cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
+# = go run generate-report-csv.go -folder=... -output=... -interval=2 -maxtime=600
+#   + python3 plot.py --output_dir=... --max_time=...
+```
+
+`report.py` and `vulnerability_report*.py` are standalone analyzers.
+
+## Key concepts (where to look)
+
+- **Fitness**: `fuzzer/engine/fitness/__init__.py` — branch coverage (+ optional data-dependency
+  term). DivFuzz adds unique-branch and complementarity bonuses in `divfuzz_engine.py`.
+- **Engines**: `engine.py` (GA), `divfuzz_engine.py` (diversity). Both call
+  `fittest()/breed()`-style hooks and append `ExecutionTraceAnalyzer`.
+- **Operators**: selected in `main.py:Fuzzer.run` from `--data-dependency` / `--diversity`.
+- **Environment**: `engine/environment/` holds `FuzzingEnvironment` shared across the run.
+- **Detectors**: `detectors/__init__.py` (`DetectorExecutor`) wires all vulnerability detectors.
+- **Settings/defaults**: `fuzzer/utils/settings.py` (VMs, gas, population, timeouts, RPC).
+
+## Gotchas / conventions
+
+- Run `main.py` from the repo root or with `fuzzer/` on `PYTHONPATH`; its imports are
+  `from evm ...`, `from engine ...` (relative to the `fuzzer/` package directory).
+- Python deps are old and pinned; newer Python (3.12+) may break `py-evm==0.3.0a1` /
+  `eth-*`. Prefer the Docker image or a 3.8 virtualenv.
+- `fuzzer/COLLABORATIVE_USAGE.md` documents `--diversity-weight` and `--novelty-threshold`,
+  but **those flags do not exist in `main.py`**. The real DivFuzz knobs are
+  `--diversity 1` plus `-dw/-bw/-uw`. Treat that doc as conceptual, verify flags in
+  `launch_argument_parser` before using them.
+- Operator selection in `Fuzzer.run` uses sequential `if data_dependency` / `if diversity ...
+  else ...`; enabling both means the `--diversity` branch wins. Check before tuning.
+- `-r` with a folder writes `<folder>/<contract>.json`; a stale matching file is deleted
+  before the run (`main.py:main`).
+- `.gitignore` allows `results/` to be committed (the ignore is commented out) — be deliberate
+  about adding large result trees. Scratch output under `results/_*/` and
+  `docker-compose.override.yml` are ignored.
+- `py-solc-x==1.1.1` still queries the retired `solc-bin.ethereum.org`; `install_solc` only
+  works in the container because the `Dockerfile` pre-places `~/.solcx/solc-v0.4.26`. Add more
+  versions the same way (download the release asset to `~/.solcx/solc-v<ver>`, `chmod +x`),
+  don't rely on `install_solc`.
+- Parallel Docker runs are isolated containers, but `-r <folder>` deletes any existing
+  `<folder>/<contract>.json` before running (`main.py:main`) — give concurrent runs distinct
+  `-r` folders or contract names.
+- No automated tests exist. Verify changes by running the fuzzer on a small example
+  (e.g. `examples/RemiCoin`) with low `-g`/`-t` and inspecting the emitted JSON + logs.

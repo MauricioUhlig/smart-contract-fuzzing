@@ -1,17 +1,21 @@
-FROM ubuntu:18.04
+# x86_64 is required: the v0.4.26 solc static binary only exists for linux-amd64.
+FROM --platform=linux/amd64 python:3.8-bullseye
 
-MAINTAINER Mauricio Uhlih (mauriciojastrowuhlig@gmail.com)
+ENV PYTHONUNBUFFERED=1 \
+    SOLCX_BINARY_PATH=/root/.solcx
 
-SHELL ["/bin/bash", "-c"]
-RUN apt-get update
-RUN apt-get install -y sudo wget tar unzip pandoc python-setuptools python-pip python-dev python-virtualenv git build-essential software-properties-common python3-pip
+COPY fuzzer/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-# Install solidity
-RUN wget https://github.com/ethereum/solidity/releases/download/v0.4.26/solc-static-linux && chmod +x solc-static-linux && mv solc-static-linux /usr/local/bin/solc
-# Install z3
-RUN wget https://github.com/Z3Prover/z3/archive/Z3-4.8.5.zip && unzip Z3-4.8.5.zip && rm Z3-4.8.5.zip && cd z3-Z3-4.8.5 && python scripts/mk_make.py --python && cd build && make && sudo make install && cd ../.. && rm -r z3-Z3-4.8.5
+# Pre-install solc v0.4.26 where py-solc-x looks for it (~/.solcx/solc-v<version>).
+# py-solc-x 1.1.1 still points at the retired solc-bin.ethereum.org, so fetch the
+# GitHub release asset directly instead of using solcx.install_solc().
+RUN mkdir -p /root/.solcx \
+    && wget -q -O /root/.solcx/solc-v0.4.26 \
+       https://github.com/ethereum/solidity/releases/download/v0.4.26/solc-static-linux \
+    && chmod +x /root/.solcx/solc-v0.4.26
 
-WORKDIR /root
-COPY examples examples
-COPY fuzzer fuzzer
-RUN cd fuzzer && pip3 install -r requirements.txt
+WORKDIR /app
+COPY . /app
+
+ENTRYPOINT ["python3", "fuzzer/main.py"]

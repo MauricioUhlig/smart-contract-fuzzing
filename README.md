@@ -3,12 +3,37 @@ DivFizz
 
 A diversity-based hybrid fuzzer for Ethereum smart contracts, based on Confuzzis.
 
-## Custom Docker image build
+## Running in Docker (recommended on macOS)
 
+Everything (Python 3.8, py-evm, z3, solc v0.4.26) lives in an isolated amd64 container,
+so nothing is installed on the host. The image is pinned to `linux/amd64` because the
+v0.4.26 solc static binary has no arm64 build; on Apple Silicon enable amd64 emulation
+first (`colima start` installs `qemu-x86_64` binfmt automatically; add `--vz-rosetta`
+to `colima start` for faster emulation).
+
+```shell
+docker compose build            # build the image once (or after Dockerfile changes)
 ```
-docker build -t divfuzz .
-docker run -it confuzzius:latest
+
+Run the fuzzer exactly like `python3 fuzzer/main.py`, through the wrappers (the repo is
+mounted at `/app`, so results and edits persist on the host):
+
+```shell
+./confuzzius -s examples/RemiCoin/contracts/RemiCoin.sol -c RemiCoin \
+    --solc v0.4.26 --evm byzantium -g 20
+./divfuzz -s examples/TokenSale/contracts/TokenSale.sol -c TokenSale \
+    --solc v0.4.26 --evm byzantium -t 30 -dw 1.2 -bw 0.8 --diversity 1
 ```
+
+Each invocation is its own container, so tests can run in parallel:
+
+```shell
+./divfuzz -s a.sol -c A -t 60 -r results/divfuzz &
+./confuzzius -s b.sol -c B -t 60 -r results/confuzzius &
+wait
+```
+
+`./fuzz` is the wrapper without a default algorithm (pass `--algorithm` yourself).
 
 ## Installation Instructions
 

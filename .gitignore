@@ -1,6 +1,12 @@
 # User files 
 #results/
 
+# Local scratch / smoke-test fuzzing output
+results/_*/
+
+# Docker Compose local overrides
+docker-compose.override.yml
+
 # User datasets
 online-datasets/
 

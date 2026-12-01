@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run the fuzzer in an isolated amd64 container.
+# Every invocation is its own container, so several can run in parallel.
+#   ./fuzz -s ... -c ... --solc v0.4.26 --evm byzantium --algorithm divfuzz
+set -euo pipefail
+cd "$(dirname "$0")"
+exec docker compose run --rm --no-deps fuzzer "$@"
