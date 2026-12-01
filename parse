@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Extract a batch config from a folder of .sol files (repo-relative path).
+#   ./parse examples --json --output utils/result-small.json
+set -euo pipefail
+cd "$(dirname "$0")"
+exec docker compose run --rm --no-deps --entrypoint python3 fuzzer \
+    utils/solidity_parser.py "$@"

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Sequential batch over a config produced by ./parse (source paths are relative to examples/).
+#   ./batch utils/result-small.json --algorithm divfuzz --solc v0.4.26 --evm byzantium -g 20
+set -euo pipefail
+cd "$(dirname "$0")"
+exec docker compose run --rm --no-deps --entrypoint python3 fuzzer \
+    utils/batch_invoker.py "$@"

@@ -49,6 +49,7 @@ utils/                   # orchestration + reporting (NOT part of the fuzzer pac
   batch_invoker.py       # sequential batch runner over a JSON config
   parallel_batch_runner.py # threaded multicore batch runner
   solidity_parser.py     # extract {file, contracts} config from a folder of .sol files
+  container_batch_runner.py # host-side: one `docker compose run` container per contract
   report.py              # pandas coverage analysis
   generate-report-csv.go # aggregate result JSONs -> CSV (Go)
   plot.py                # plot CSVs -> PNG
@@ -65,6 +66,10 @@ docker-compose.yml       # service `fuzzer`, repo mounted at /app
 fuzz                     # docker wrapper: `docker compose run --rm fuzzer ...` (pass --algorithm)
 confuzzius               # ./fuzz --algorithm confuzzius
 divfuzz                  # ./fuzz --algorithm divfuzz
+parse                    # docker wrapper: utils/solidity_parser.py (folder -> batch config)
+batch                    # docker wrapper: utils/batch_invoker.py (sequential batch)
+batch-parallel           # docker wrapper: utils/parallel_batch_runner.py (threaded batch)
+batch-containers         # host-side: utils/container_batch_runner.py (1 container per contract)
 ```
 
 ## Installation
@@ -145,6 +150,29 @@ DivFuzz, batch runners, and reports.
    ```
    Both write to `results/<algorithm>/<source-with-dashes>.json`. Extra args are forwarded
    verbatim to `fuzzer/main.py`.
+3. Through Docker (the batch scripts spawn `python3 fuzzer/main.py` as a subprocess, so they
+   must run *inside* the container — the wrappers override the image entrypoint):
+   ```sh
+   ./parse examples --json --output utils/result-small.json
+   ./batch utils/result-small.json --algorithm divfuzz --solc v0.4.26 --evm byzantium -g 20
+   ./batch-parallel --processes 4 utils/result.json dataset/curated/ \
+       --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
+   ```
+   `batch_invoker.py` hardcodes the `examples/` prefix on config paths; `parallel_batch_runner.py`
+   takes an explicit `base_path`. Note that one `batch-parallel` container shares its single
+   CPU/memory budget across all `--processes` workers — scale the container budget
+   (`FUZZ_CPUS`/`FUZZ_MEM`) with the worker count, or use `./batch-containers` when each run
+   needs its own hard cap.
+4. `./batch-containers` (host-side, drives the Docker CLI) runs **one container per contract**,
+   up to `--processes` at a time. This is the isonomic batch: every run gets the compose
+   `cpus`/`mem_limit`. Default concurrency = `VM CPUs / FUZZ_CPUS`; it warns when
+   `--processes × FUZZ_MEM` exceeds VM memory. It writes the same
+   `results/<algorithm>/<source-with-dashes>.json` plus a `.log` per task (logs are gitignored
+   via `*.log`). Example:
+   ```sh
+   FUZZ_CPUS=2 FUZZ_MEM=4g ./batch-containers --processes 4 utils/result.json dataset/curated/ \
+       --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
+   ```
 
 ## Results format
 

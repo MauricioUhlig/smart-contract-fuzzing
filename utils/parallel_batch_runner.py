@@ -250,16 +250,16 @@ def main():
                        help='Number of parallel processes to use (default: CPU count)')
     parser.add_argument('--timeout', type=int, default=21600,
                        help='Timeout per task in seconds (default: 6 hours)')
-    parser.add_argument('extra_args', nargs=argparse.REMAINDER, 
-                       help='Extra arguments to pass to the fuzzer')
     
-    args = parser.parse_args()
+    # Unrecognized args (e.g. --algorithm, -t, --solc) are forwarded to the fuzzer.
+    # parse_known_args lets them appear in any order, not just after the positionals.
+    args, extra_args = parser.parse_known_args()
     
     # Load JSON configuration
     config = load_json_config(args.json_file)
     
     # Create tasks
-    tasks = create_tasks(config, args.extra_args)
+    tasks = create_tasks(config, extra_args)
     
     if not tasks:
         print("No valid tasks found in configuration")

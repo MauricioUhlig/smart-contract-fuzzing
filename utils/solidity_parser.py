@@ -163,22 +163,17 @@ def extract_annotations_and_contracts(file_path: str) -> Dict[str, Any]:
     return result
 
 def _normalize_vulnerability_name(name: str) -> str:
-    match (name):
-        case ("ARITHMETIC"):
-            return "INTEGER_OVERFLOW" 
-        case ("FRONT_RUNNING"):
-            return "TRANSACTION_ORDER_DEPENDENCY"
-        case ("BAD_RANDOMNESS"):
-            return "BLOCK_DEPENDENCY"
-        case ("TIME"):
-            return "BLOCK_DEPENDENCY"
-        case ("TIME_MANIPULATION"):
-            return "BLOCK_DEPENDENCY"
-        case ("UNCHECKED_LL_CALLS"):
-            return "UNHANDLED_EXCEPTION"
-        
-        case (_):
-            return name
+    # Plain if/elif (not match/case) so this also runs on the Python 3.8 fuzzer image.
+    if name == "ARITHMETIC":
+        return "INTEGER_OVERFLOW"
+    elif name == "FRONT_RUNNING":
+        return "TRANSACTION_ORDER_DEPENDENCY"
+    elif name in ("BAD_RANDOMNESS", "TIME", "TIME_MANIPULATION"):
+        return "BLOCK_DEPENDENCY"
+    elif name == "UNCHECKED_LL_CALLS":
+        return "UNHANDLED_EXCEPTION"
+    else:
+        return name
 
 def get_solidity_contracts_with_annotations(folder_path: str) -> List[Dict[str, Any]]:
     """
