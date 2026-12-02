@@ -24,12 +24,39 @@ type Generation struct {
 
 // ContractData holds the data for a single contract inside a JSON file.
 type ContractData struct {
-	Generations       []Generation `json:"generations"`
-	ExecutionTime     float64      `json:"execution_time,omitempty"`
-	MemoryConsumption float64      `json:"memory_consumption,omitempty"`
-	Seed              float64      `json:"seed,omitempty"`
-	Tag               string       `json:"tag,omitempty"`
-	Algorithm         string       `json:"algorithm,omitempty"`
+	Generations        []Generation        `json:"generations"`
+	SelectionDiversity *SelectionDiversity `json:"selection_diversity,omitempty"`
+	ExecutionTime      float64             `json:"execution_time,omitempty"`
+	MemoryConsumption  float64             `json:"memory_consumption,omitempty"`
+	Seed               float64             `json:"seed,omitempty"`
+	Tag                string              `json:"tag,omitempty"`
+	Algorithm          string              `json:"algorithm,omitempty"`
+}
+
+// DiversityGeneration is the phenotypic-distance time recorded for one generation.
+type DiversityGeneration struct {
+	Generation  int     `json:"generation"`
+	TimeElapsed float64 `json:"time_elapsed"`
+	Time        float64 `json:"time"`
+	Calls       int     `json:"calls"`
+	Evaluations int     `json:"evaluations"`
+}
+
+// SelectionDiversity is the phenotypic-distance timing block emitted by the DivFuzz engine.
+type SelectionDiversity struct {
+	TotalTime float64               `json:"total_time"`
+	Calls     int                   `json:"calls"`
+	PerGen    []DiversityGeneration `json:"per_generation"`
+}
+
+// DiversityRecord is a per-generation diversity timing sample (one per run).
+type DiversityRecord struct {
+	Algorithm   string
+	Contract    string
+	Run         string
+	Generation  int
+	TimeElapsed float64
+	Time        float64
 }
 
 // Record is a flattened row of data (one per generation).
@@ -90,23 +117,26 @@ func main() {
 
 	// Step 2: Parse all JSON files and collect records
 	records := []Record{}
+	diversityRecords := []DiversityRecord{}
 	for _, filePath := range jsonFiles {
-		fileRecords, err := parseJSONFile(filePath, *folderPath)
+		fileRecords, fileDiversity, err := parseJSONFile(filePath, *folderPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error parsing %s: %v\n", filePath, err)
 			continue
 		}
 		records = append(records, fileRecords...)
+		diversityRecords = append(diversityRecords, fileDiversity...)
 	}
-	fmt.Printf("Parsed %d generation records\n", len(records))
+	fmt.Printf("Parsed %d generation records and %d diversity records\n", len(records), len(diversityRecords))
 
-	if len(records) == 0 {
+	if len(records) == 0 && len(diversityRecords) == 0 {
 		fmt.Println("No data found. Exiting.")
 		return
 	}
 
 	// Step 3: Compute smoothed data for global, small, and large categories
 	smoothRecords := computeSmoothedData(records, *timeInterval, *maxTime, *threshold)
+	smoothRecords = append(smoothRecords, computeDiversitySmoothedData(diversityRecords, *timeInterval, *maxTime)...)
 
 	// Step 4: Write the aggregated CSV
 	aggCSVPath := filepath.Join(*outputDir, "aggregated_smooth_data.csv")
@@ -134,16 +164,16 @@ func findJSONFiles(root string) ([]string, error) {
 	return files, err
 }
 
-// parseJSONFile reads a JSON file, extracts all contracts, and returns a slice of Records.
-func parseJSONFile(filePath, rootFolder string) ([]Record, error) {
+// parseJSONFile reads a JSON file, extracts all contracts, and returns generation and diversity records.
+func parseJSONFile(filePath, rootFolder string) ([]Record, []DiversityRecord, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var contracts map[string]ContractData
 	if err := json.Unmarshal(data, &contracts); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	absPath, _ := filepath.Abs(filePath)
@@ -153,6 +183,7 @@ func parseJSONFile(filePath, rootFolder string) ([]Record, error) {
 	filename := filepath.Base(filePath)
 
 	records := []Record{}
+	diversityRecords := []DiversityRecord{}
 	for contractName, contractData := range contracts {
 		algorithm := contractData.Algorithm
 		if algorithm == "" {
@@ -183,8 +214,21 @@ func parseJSONFile(filePath, rootFolder string) ([]Record, error) {
 			})
 			previousTime = gen.Time
 		}
+
+		if contractData.SelectionDiversity != nil {
+			for _, dg := range contractData.SelectionDiversity.PerGen {
+				diversityRecords = append(diversityRecords, DiversityRecord{
+					Algorithm:   algorithm,
+					Contract:    contractName,
+					Run:         relPath,
+					Generation:  dg.Generation,
+					TimeElapsed: dg.TimeElapsed,
+					Time:        dg.Time,
+				})
+			}
+		}
 	}
-	return records, nil
+	return records, diversityRecords, nil
 }
 
 type stepEntry struct {
@@ -334,6 +378,98 @@ func computeSmoothedData(records []Record, interval, maxTime float64, threshold 
 				addRecord("global", globalVals)
 				addRecord("small", smallVals)
 				addRecord("large", largeVals)
+			}
+		}
+	}
+
+	return smoothRecords
+}
+
+// computeDiversitySmoothedData builds time-indexed series for the time spent on the
+// phenotypic-distance selection fallback. Two series are emitted:
+//   - diversity_cumulative: cumulative seconds spent computing the distance
+//   - diversity_share: cumulative distance time as a percentage of elapsed time
+//
+// Each run is turned into a step function and sampled at the same time points as coverage,
+// then averaged across runs so mean/std reflect run-to-run variability.
+func computeDiversitySmoothedData(records []DiversityRecord, interval, maxTime float64) []SmoothRecord {
+	if len(records) == 0 {
+		return nil
+	}
+
+	timePoints := make([]float64, 0)
+	for t := 0.0; t <= maxTime+1e-9; t += interval {
+		timePoints = append(timePoints, t)
+	}
+
+	// Group per (algorithm, contract, run).
+	byAlgo := make(map[string]map[runKey][]DiversityRecord)
+	for _, r := range records {
+		if byAlgo[r.Algorithm] == nil {
+			byAlgo[r.Algorithm] = make(map[runKey][]DiversityRecord)
+		}
+		k := runKey{contract: r.Contract, run: r.Run}
+		byAlgo[r.Algorithm][k] = append(byAlgo[r.Algorithm][k], r)
+	}
+
+	smoothRecords := []SmoothRecord{}
+
+	for algo, runs := range byAlgo {
+		cumSteps := make(map[runKey][]stepEntry)
+		shareSteps := make(map[runKey][]stepEntry)
+
+		for k, recs := range runs {
+			sort.Slice(recs, func(i, j int) bool {
+				return recs[i].TimeElapsed < recs[j].TimeElapsed
+			})
+			cum := make([]stepEntry, 0, len(recs))
+			share := make([]stepEntry, 0, len(recs))
+			total := 0.0
+			for _, r := range recs {
+				total += r.Time
+				cum = append(cum, stepEntry{time: r.TimeElapsed, value: total})
+				if r.TimeElapsed > 0 {
+					share = append(share, stepEntry{time: r.TimeElapsed, value: total / r.TimeElapsed * 100.0})
+				}
+			}
+			cumSteps[k] = cum
+			shareSteps[k] = share
+		}
+
+		for _, coverageType := range []string{"diversity_cumulative", "diversity_share"} {
+			var steps map[runKey][]stepEntry
+			if coverageType == "diversity_cumulative" {
+				steps = cumSteps
+			} else {
+				steps = shareSteps
+			}
+
+			for _, tp := range timePoints {
+				vals := []float64{}
+				for _, step := range steps {
+					idx := sort.Search(len(step), func(i int) bool {
+						return step[i].time > tp
+					})
+					if idx > 0 {
+						vals = append(vals, step[idx-1].value)
+					}
+				}
+				if len(vals) == 0 {
+					continue
+				}
+
+				mean, std, minVal, maxVal := stats(vals)
+				smoothRecords = append(smoothRecords, SmoothRecord{
+					Algorithm:    algo,
+					TimeElapsed:  tp,
+					CoverageType: coverageType,
+					Category:     "global",
+					Mean:         mean,
+					Std:          std,
+					Min:          minVal,
+					Max:          maxVal,
+					SampleSize:   len(vals),
+				})
 			}
 		}
 	}

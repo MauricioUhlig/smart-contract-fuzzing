@@ -115,6 +115,9 @@ class DivFuzzEngine:
         # Track population diversity over time
         self.diversity_history = []
 
+        # Per-generation timing of the phenotypic-distance selection fallback.
+        self.selection_diversity_per_generation = []
+
         # Store current generation number.
         self.current_generation = -1  # Starts from 0.
         
@@ -153,7 +156,11 @@ class DivFuzzEngine:
                 
                 # Create new generation using diversity-aware operators
                 new_population = []
-                
+
+                base_time = getattr(self.selection, 'diversity_time', 0.0)
+                base_calls = getattr(self.selection, 'diversity_calls', 0)
+                base_evals = getattr(self.selection, 'distance_evaluations', 0)
+
                 while len(new_population) < self.population.size:
                     # Diversity-based selection
                     parents = self.selection.select(self.population, fitness=self.fitness)
@@ -164,6 +171,14 @@ class DivFuzzEngine:
                     children = [self.mutation.mutate(child, self) for child in children]
                     # Collect children.
                     new_population.extend(children)
+
+                self.selection_diversity_per_generation.append({
+                    "generation": g + 1,
+                    "time_elapsed": time.time() - self.env.execution_begin,
+                    "time": getattr(self.selection, 'diversity_time', 0.0) - base_time,
+                    "calls": getattr(self.selection, 'diversity_calls', 0) - base_calls,
+                    "evaluations": getattr(self.selection, 'distance_evaluations', 0) - base_evals,
+                })
                     
                 
                 # Replace population
@@ -186,6 +201,21 @@ class DivFuzzEngine:
             self.logger.exception(msg)
             raise e
         finally:
+            # Persist phenotypic-distance timing before finalizers write results.
+            if hasattr(self.selection, 'diversity_time'):
+                total_time = self.selection.diversity_time
+                calls = self.selection.diversity_calls
+                select_calls = self.selection.select_calls
+                self.env.results["selection_diversity"] = {
+                    "total_time": total_time,
+                    "calls": calls,
+                    "select_calls": select_calls,
+                    "distance_evaluations": self.selection.distance_evaluations,
+                    "avg_time_per_call": (total_time / calls) if calls else 0.0,
+                    "call_ratio": (calls / select_calls) if select_calls else 0.0,
+                    "per_generation": self.selection_diversity_per_generation,
+                }
+
             # Perform the analysis post processing.
             for a in self.analysis:
                 a.finalize(population=self.population, engine=self)

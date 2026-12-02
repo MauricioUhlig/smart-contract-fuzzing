@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import random
+import time
 from itertools import accumulate
 from bisect import bisect_right
 
@@ -22,10 +23,18 @@ class DiversityLinearRankingSelection(Selection):
         # Selection probabilities for the worst and best individuals.
         self.pmin, self.pmax = pmin, pmax
 
+        # Timing accumulators for the phenotypic-distance fallback path.
+        self.diversity_time = 0.0
+        self.diversity_calls = 0
+        self.distance_evaluations = 0
+        self.select_calls = 0
+
     def select(self, population, fitness):
         '''
         Select a pair of parent individuals using linear ranking method.
         '''
+
+        self.select_calls += 1
 
         # Add rank to all individuals in population.
         all_fits = population.all_fits(fitness)
@@ -60,12 +69,11 @@ class DiversityLinearRankingSelection(Selection):
                     return father, ind
 
         
-        mother = DiversityLinearRankingSelection.find_most_diverse_from_individual(population, father, 20)
+        mother = self.find_most_diverse_from_individual(population, father, 20)
 
         return father, mother
 
-    @staticmethod
-    def find_most_diverse_from_individual(population, target_individual, sample_size=20):
+    def find_most_diverse_from_individual(self, population, target_individual, sample_size=20):
         """
         Find the most diverse individual (greatest distance) from the target individual
         Returns: (most_diverse_individual, max_distance)
@@ -83,14 +91,15 @@ class DiversityLinearRankingSelection(Selection):
         if not other_individuals:
             return None
         
-        return DiversityLinearRankingSelection.find_most_diverse(target_individual, other_individuals)
+        return self.find_most_diverse(target_individual, other_individuals)
 
 
-    @staticmethod
-    def find_most_diverse(target_individual, other_individuals):
+    def find_most_diverse(self, target_individual, other_individuals):
         """
         Find most diverse individual using exhaustive search
         """
+        start = time.perf_counter()
+
         # Extract features for target individual
         target_features = DiversityLinearRankingSelection.extract_behavioral_features(target_individual)
         
@@ -105,7 +114,11 @@ class DiversityLinearRankingSelection(Selection):
             if distance > max_distance:
                 max_distance = distance
                 most_diverse = other
-        
+
+        self.diversity_time += time.perf_counter() - start
+        self.diversity_calls += 1
+        self.distance_evaluations += len(other_individuals)
+
         return most_diverse
 
     @staticmethod

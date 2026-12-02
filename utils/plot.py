@@ -38,6 +38,9 @@ def create_conference_style_plots_with_std(df, output_dir, max_time):
     # Plot 3: Detailed coverage (code and branch) using global data
     _create_detailed_coverage_plots(df, output_dir, algorithm_colors, max_time)
 
+    # Plot 4: Phenotypic-distance overhead of the DivFuzz selection fallback
+    _create_diversity_overhead_plots(df, output_dir, algorithm_colors, max_time)
+
 def _plot_coverage_with_std(ax, df, algorithm_colors, max_time, coverage_type):
     """
     Plot coverage type (code or branch) for a given dataframe (which already has category filter).
@@ -215,6 +218,76 @@ def _create_detailed_coverage_plots(df, output_dir, algorithm_colors, max_time):
     plt.savefig(os.path.join(output_dir, 'detailed_coverage_with_std.png'), 
                 dpi=300, bbox_inches='tight', facecolor='white')
     plt.close()
+
+def _create_diversity_overhead_plots(df, output_dir, algorithm_colors, max_time):
+    """
+    Plot the time spent on the phenotypic-distance selection fallback (DivFuzz only).
+    Left: cumulative distance time as a percentage of elapsed time.
+    Right: absolute cumulative seconds spent on the distance.
+    """
+    diversity_df = df[df['coverage_type'].isin(['diversity_share', 'diversity_cumulative'])]
+
+    panels = [
+        ('diversity_share', 'Tempo na distância (% do tempo total)',
+         'Impacto da Distância Fenotípica'),
+        ('diversity_cumulative', 'Tempo acumulado na distância (s)',
+         'Tempo Acumulado na Distância'),
+    ]
+
+    fig, axes = plt.subplots(1, 2, figsize=(16, 6))
+
+    for ax, (cov_type, ylabel, title) in zip(axes, panels):
+        data = diversity_df[diversity_df['coverage_type'] == cov_type]
+        if data.empty:
+            ax.text(0.5, 0.5, 'No data available', transform=ax.transAxes,
+                    ha='center', va='center', fontsize=14)
+            ax.set_title(title, fontsize=14, fontweight='bold')
+            continue
+
+        for algorithm in np.flip(data['algorithm'].unique()):
+            algo_data = data[data['algorithm'] == algorithm].sort_values('time_elapsed')
+            if algo_data.empty:
+                continue
+
+            color = algorithm_colors.get(algorithm, algorithm_colors['default'])
+            label = '{}'.format(algorithm if algorithm != "divfuzz" else "DivFuzz")
+            label = '{}'.format(label if label != "confuzzius" else "Confuzzius")
+
+            ax.plot(algo_data['time_elapsed'], algo_data['mean'],
+                    color=color, linewidth=3, label=label, alpha=0.9)
+
+            final_mean = algo_data['mean'].iloc[-1]
+            if cov_type == 'diversity_share':
+                annotation = f'{final_mean:.2f}%'
+            elif final_mean < 1:
+                annotation = f'{final_mean:.4f}s'
+            else:
+                annotation = f'{final_mean:.2f}s'
+            ax.annotate(annotation,
+                        xy=(algo_data['time_elapsed'].iloc[-1], final_mean),
+                        xytext=(10, 0), textcoords='offset points',
+                        color=color, fontsize=14, fontweight='bold',
+                        bbox=dict(boxstyle='round,pad=0.3', facecolor='white',
+                                  edgecolor=color, alpha=0.8))
+
+        ax.set_xlabel('Tempo em Segundos', fontsize=14, fontweight='bold')
+        ax.set_ylabel(ylabel, fontsize=14, fontweight='bold')
+        ax.set_title(title, fontsize=16, fontweight='bold', pad=20)
+        ax.set_xlim(0, max_time)
+        ax.xaxis.set_major_locator(ticker.MultipleLocator(25))
+        if cov_type == 'diversity_share':
+            ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f'{x:.2f}%'))
+        ax.grid(True, alpha=0.3, linestyle='-', linewidth=0.5)
+
+        handles, labels = ax.get_legend_handles_labels()
+        if handles:
+            ax.legend(handles, labels, loc='lower right', fontsize=14)
+
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, 'diversity_overhead_with_std.png'),
+                dpi=300, bbox_inches='tight', facecolor='white')
+    plt.close()
+
 
 def main():
     parser = argparse.ArgumentParser(description='Generate plots from aggregated data.')
