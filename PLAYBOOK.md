@@ -2,8 +2,10 @@
 
 Roteiro reproduzível, derivado do trace de execução em
 `dataset/curated/unsafe_delegatecall` (3 contratos × 3 repetições × 2 algoritmos).
-Usa os wrappers Docker (`./parse`, `./divfuzz`, `./confuzzius`) e grava cada execução em
-um arquivo próprio, para que o relatório calcule média/desvio entre as rodadas.
+Usa **`./batch-containers`** (um container isolado por execução, com os limites
+`FUZZ_CPUS`/`FUZZ_MEM`) — sem `xargs`/lista de tarefas manual — e grava cada
+execução em um arquivo próprio, para o relatório calcular média/desvio entre as
+rodadas. Um dashboard web opcional acompanha progresso, falhas e recursos ao vivo.
 
 ## 0. Variáveis
 
@@ -11,20 +13,23 @@ Ajuste estas variáveis; o resto do playbook usa elas.
 
 ```sh
 FOLDER=dataset/curated/unsafe_delegatecall   # pasta com os .sol (relativa ao repo)
-EXPERIMENT=unsafe_delegatecall               # nome do experimento (pasta de saída)
+EXPERIMENT=unsafe_delegatecall               # nome do experimento (config/relatório)
 REPS=3                                        # execuções por contrato
 TIMEOUT=60                                    # -t do fuzzer (segundos)
-TAG=$EXPERIMENT                               # prefixo dos arquivos de resultado
-RESULTS=results/$EXPERIMENT                   # saída isolada deste experimento
 SOLC=v0.4.26
 EVM=byzantium
 
 # Isonomia: cada execução = 1 container com estes limites.
-# Garanta REPS/concorrência × FUZZ_CPUS <= CPUs da VM e o mesmo para memória.
+# Medido: cada run usa ~1 core de CPU e <200 MB de RAM, então 256m basta.
+# Para isonomia plena, PROCESSES × FUZZ_CPUS <= CPUs da VM; com menos
+# núcleos os containers dividem a CPU (oversubscription).
 FUZZ_CPUS=1
-FUZZ_MEM=1g
-PARALLEL=2                                    # containers simultâneos (xargs -P)
+FUZZ_MEM=256m
+PROCESSES=4                                   # containers simultâneos
 ```
+
+`batch-containers` grava sempre em `results/<algorithm>` (`divfuzz`/`confuzzius`);
+não há pasta de saída por experimento (ver Notas).
 
 ## 1. Pré-requisitos
 
@@ -33,20 +38,17 @@ colima start            # VM tem que suportar amd64 (binfmt). Ajuste CPU/RAM se 
 docker compose build    # constrói a imagem divfuzz:latest (uma vez, ou após mudar o Dockerfile)
 ```
 
-Checagem de capacidade: `REPS` não importa para concorrência; o que importa é
-`PARALLEL × FUZZ_CPUS <= CPUs da VM`. Veja com `docker info --format '{{.NCPU}}'`.
+Checagem de capacidade: `FUZZ_CPUS`/`FUZZ_MEM` são o teto de cada container.
+Cada run precisa de ~1 core e <200 MB (por isso `256m`). Com `PROCESSES=4` e
+`FUZZ_CPUS=1`, a isonomia plena pede **>=4 vCPUs**; em menos núcleos os 4
+containers dividem a CPU (rodam, mas não isonomicamente). Memória: 4 × 256m =
+1 GiB. Veja as CPUs com `docker info --format '{{.NCPU}}'`. No macOS/colima, garanta
+os 4 vCPUs antes de rodar: `colima start --cpu 4 --memory 4` (redimensionar reinicia
+a VM; containers com `restart: unless-stopped` voltam sozinhos).
+Em **Linux nativo não há VM**: o Docker enxerga todas as CPUs do host, então basta
+garantir `PROCESSES <= nproc` (nenhuma config de colima/VM é necessária).
 
-## 2. Limpar o cache deste experimento
-
-Cuidado: isto apaga só `$RESULTS`. Os resultados de outros experimentos
-(`results/divfuzz`, `results/confuzzius`, etc.) **não** são tocados.
-
-```sh
-rm -rf "$RESULTS"
-mkdir -p "$RESULTS/logs"
-```
-
-## 3. Preparar os contratos
+## 2. Preparar os contratos
 
 ```sh
 ./parse "$FOLDER" --json --output "utils/result-$EXPERIMENT.json"
@@ -60,79 +62,83 @@ mkdir -p "$RESULTS/logs"
 Gera `utils/result-$EXPERIMENT.json` no formato
 `[{"file": "<relativo a FOLDER>", "contracts": [{"name": "..."}]}]`.
 
-Quantos contratos serão executados:
+Quantas execuções por algoritmo (`contratos × REPS`):
 
 ```sh
-python3 -c "import json;d=json.load(open('utils/result-$EXPERIMENT.json'));print(sum(len(e['contracts']) for e in d),'contratos em',len(d),'arquivos')"
+python3 -c "import json;d=json.load(open('utils/result-$EXPERIMENT.json'));print(sum(len(e['contracts']) for e in d)*$REPS,'runs por algoritmo')"
 ```
 
-## 4. Montar a lista de tarefas (arquivo, contrato, índice)
+## 3. (Opcional) limpar resultados e subir o dashboard
+
+`batch-containers` grava em `results/<algorithm>` (fixo). Para um experimento
+limpo, remova os resultados desses dois algoritmos — **atenção: isso apaga também
+runs de outros experimentos nesses algoritmos**:
 
 ```sh
-python3 - <<EOF > /tmp/$EXPERIMENT-tasks.tsv
-import json
-cfg = json.load(open("utils/result-$EXPERIMENT.json"))
-rows = [(e["file"], c["name"]) for e in cfg for c in e["contracts"]]
-rows = [r for r in rows for _ in range($REPS)]
-for i, (f, n) in enumerate(rows):
-    print(f"{f}\t{n}\t{i}")
-EOF
-wc -l /tmp/$EXPERIMENT-tasks.tsv
+rm -rf results/divfuzz results/confuzzius
 ```
 
-## 5. Rodar DivFuzz (N repetições por contrato)
-
-Parâmetros do "Parallel Batch runner" do VS Code. O wrapper `./divfuzz` já injeta
-`--algorithm divfuzz`, então não repita a flag.
+Dashboard ao vivo (roda no host, não em container; sobrevive à desconexão do SSH):
 
 ```sh
-FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM xargs -P $PARALLEL -n 3 sh -c '
-  ./divfuzz -s "'"$FOLDER"'/$0" -c "$1" \
-    -r "'"$RESULTS"'/divfuzz" --tag "'"$TAG"'" \
-    --solc "'"$SOLC"'" --evm "'"$EVM"'" -t "'"$TIMEOUT"'" \
-    --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
-    --data-dependency-weight 0.6 --branch-weight 1 --unique-branch-weight 2.0 --diversity 1 \
-    > "'"$RESULTS"'/logs/div_$2.log" 2>&1
-  echo "[div] $0 -> $1 (#$2) exit=$?"
-' < /tmp/$EXPERIMENT-tasks.tsv
+mkdir -p results/_dashboard
+nohup python3 utils/dashboard.py --port 8080 > results/_dashboard/dashboard.log 2>&1 &
+# abrir http://<host>:8080 (no notebook/celular da mesma rede)
 ```
 
-## 6. Rodar Confuzzius (N repetições por contrato)
+O dashboard lê o estado de cada batch em `results/_dashboard/*.state` (gravado por
+`batch-containers`), amostra `docker stats` e CPU/RAM do host, e mostra progresso,
+falhas, ETA, recursos e os logs formatados. Ele **não** calcula cobertura; para
+isso use o relatório da seção 7.
+
+## 4. Rodar DivFuzz (N repetições por contrato)
+
+```sh
+FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM ./batch-containers \
+  "utils/result-$EXPERIMENT.json" "$FOLDER" \
+  --processes $PROCESSES --repetitions $REPS \
+  --algorithm divfuzz --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" \
+  --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
+  --data-dependency-weight 0.6 --branch-weight 1 --unique-branch-weight 2.0 --diversity 1
+```
+
+## 5. Rodar Confuzzius (N repetições por contrato)
 
 Confuzzius usa `--data-dependency 1` (config "Confuzzius - Original"); os pesos
 `-dw/-bw/-uw` e `--diversity` são específicos do DivFuzz e não se aplicam aqui.
 
 ```sh
-FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM xargs -P $PARALLEL -n 3 sh -c '
-  ./confuzzius -s "'"$FOLDER"'/$0" -c "$1" \
-    -r "'"$RESULTS"'/confuzzius" --tag "'"$TAG"'" \
-    --solc "'"$SOLC"'" --evm "'"$EVM"'" -t "'"$TIMEOUT"'" \
-    --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
-    --data-dependency 1 \
-    > "'"$RESULTS"'/logs/conf_$2.log" 2>&1
-  echo "[conf] $0 -> $1 (#$2) exit=$?"
-' < /tmp/$EXPERIMENT-tasks.tsv
+FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM ./batch-containers \
+  "utils/result-$EXPERIMENT.json" "$FOLDER" \
+  --processes $PROCESSES --repetitions $REPS \
+  --algorithm confuzzius --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" \
+  --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
+  --data-dependency 1
 ```
 
-## 7. Verificar as saídas
+`batch-containers` sai com código ≠ 0 se alguma execução falhar. Se juntar os dois
+algoritmos num único script, use `;` (ou trate o exit code) em vez de `&&`, senão
+uma falha impede o segundo algoritmo de rodar.
 
-Cada execução grava um JSON próprio: `results/$EXPERIMENT/<algo>/$TAG-<contract>-<run_id>.json`.
-Nada é sobrescrito, mesmo rodando o mesmo contrato várias vezes.
+## 6. Verificar as saídas
+
+Cada execução grava um JSON próprio (`<source>-<contract>-<batch_id>-runNN.json`) e
+um `.log` ao lado:
 
 ```sh
-echo "divfuzz:   $(ls -1 "$RESULTS"/divfuzz/*.json | wc -l)"
-echo "confuzzius:$(ls -1 "$RESULTS"/confuzzius/*.json | wc -l)"
+echo "divfuzz:   $(ls -1 results/divfuzz/*.json 2>/dev/null | wc -l)"
+echo "confuzzius:$(ls -1 results/confuzzius/*.json 2>/dev/null | wc -l)"
 # esperado: contratos × REPS em cada
 ```
 
 Resumo rápido por execução (cobertura final, seed, gerações):
 
 ```sh
-python3 - <<EOF
+python3 - <<'EOF'
 import json, glob, os
 for algo in ("divfuzz", "confuzzius"):
     print(f"== {algo} ==")
-    for f in sorted(glob.glob("$RESULTS/"+algo+"/*.json")):
+    for f in sorted(glob.glob(f"results/{algo}/*.json")):
         d = json.load(open(f)); name = list(d)[0]; r = d[name]
         g = r["generations"][-1] if r["generations"] else {}
         print(f"  {os.path.basename(f)[:46]:46s} {name:12s} code={g.get('code_coverage',0):6.2f} "
@@ -140,19 +146,19 @@ for algo in ("divfuzz", "confuzzius"):
 EOF
 ```
 
-## 8. Gerar o relatório (média ± desvio entre as rodadas)
+## 7. Gerar o relatório (média ± desvio entre as rodadas)
 
 O gerador trata **cada arquivo como uma execução independente**.
 
 ```sh
 OUT=conference_results_$EXPERIMENT
 
-# 8.1 agregação -> CSV com mean/std/min/max por tempo
+# 7.1 agregação -> CSV com mean/std/min/max por tempo
 go run utils/generate-report-csv.go \
-  -folder="$RESULTS" -output="$OUT" \
+  -folder=results -output="$OUT" \
   -interval=5 -maxtime=$TIMEOUT
 
-# 8.2 plots (host pode não ter pandas; roda num container nativo)
+# 7.2 plots (host pode não ter pandas; roda num container nativo)
 docker run --rm -v "$PWD:/app" -w /app -e MPLBACKEND=Agg python:3.12-slim \
   sh -c "pip install -q pandas matplotlib seaborn && \
   python3 utils/plot.py --output_dir=$OUT --max_time=$TIMEOUT"
@@ -165,7 +171,7 @@ Saídas em `$OUT/`: `aggregated_smooth_data.csv`,
 Resumo dos valores finais (global) direto do CSV:
 
 ```sh
-python3 - <<EOF
+python3 - <<'EOF'
 import csv
 rows = list(csv.DictReader(open("$OUT/aggregated_smooth_data.csv")))
 for cov in ("code", "branch"):
@@ -181,23 +187,27 @@ EOF
 
 ## Notas e armadilhas
 
-- **Por que loop direto e não `./batch-containers`?** O `batch-containers` grava sempre em
-  `results/<algorithm>` (fixo). Aqui usamos `-r "$RESULTS/<algo>"` para isolar o experimento e
-  poder limpar só esta pasta. Para batches grandes, `./batch-containers --repetitions N` é
-  equivalente em isolamento/isonomia; use-o quando não precisar de pasta de saída própria.
-- **Arquivos com vários contratos**: o loop direto e o `batch-containers` nomeiam por
-  `<source>-<contract>-...`, então vários contratos no mesmo `.sol` não colidem.
-- **Entrypoints**: `./parse ... --entrypoints` seleciona a folha de herança; se houver 0 ou >1
-  folhas (contratos independentes), mantém todos os contratos do arquivo. É a regra genérica
-  (sem depender de nome de arquivo ou anotações) e é o que garante que os N contratos de um
-  arquivo ambíguo sejam processados.
-- **Contratos de mesmo nome em arquivos diferentes** (ex.: `proxy.sol` e `proxy_fixed.sol`, ambos
-  `Proxy`) são agrupados juntos no relatório (agrupa por nome de contrato). Para separar,
-  renomeie o contrato ou ajuste o agrupamento.
-- **Resultados antigos**: se apontar o `-folder` para `results/` inteiro, rodadas velhas entram
-  na média. Sempre aponte para `$RESULTS` do experimento.
-- **Isonomia**: `FUZZ_CPUS`/`FUZZ_MEM` definem o teto de cada container. Mantenha
-  `PARALLEL × FUZZ_CPUS <= CPUs da VM`. Para comparar algoritmos com rigor, rode sequencialmente
-  (`PARALLEL=1`) ou aceite a contenção de CPU/cache entre containers paralelos.
-- **Reprodutibilidade**: use `--seed <fixo>` (mesmo seed entre pares) se quiser rodadas
-  pareadas; sem isso cada execução sorteia um seed (registrado no JSON).
+- **Pasta de saída fixa**: `batch-containers` grava em `results/<algorithm>`. Para
+  isolar um experimento, use um checkout/worktree dedicado ou limpe
+  `results/divfuzz`/`results/confuzzius` antes (afeta todos os experimentos
+  desses algoritmos). O gerador lê **todos** os `.json` sob `-folder`.
+- **Recursos isonômicos**: cada run usa ~1 core e <200 MB, então `FUZZ_CPUS=1` e
+  `FUZZ_MEM=256m` bastam. `PROCESSES=4` roda 4 containers ao mesmo tempo; para
+  isonomia plena isso pede >=4 vCPUs (`PROCESSES × FUZZ_CPUS <= CPUs da VM`).
+  Com menos núcleos os containers dividem a CPU; para comparar algoritmos com
+  rigor, reduza `PROCESSES` ou aceite a contenção de CPU/cache.
+- **Timeouts**: `-t` é o timeout interno do fuzzer (checado entre gerações, então
+  uma execução pode passar um pouco de `-t`). O `--timeout` do `batch-containers`
+  (default 6h) é só uma trava de segurança de parede; normalmente não precisa.
+- **Arquivos com vários contratos**: a saída é nomeada por `<source>-<contract>`,
+  então vários contratos no mesmo `.sol` não colidem.
+- **Entrypoints**: `./parse ... --entrypoints` seleciona a folha de herança; se
+  houver 0 ou >1 folhas (contratos independentes), mantém todos os contratos do
+  arquivo. É a regra genérica (sem depender de nome de arquivo ou anotações).
+- **Mesmo nome de contrato em arquivos diferentes** (ex.: `proxy.sol` e
+  `proxy_fixed.sol`, ambos `Proxy`) são agrupados juntos no relatório (agrupa por
+  nome de contrato). Para separar, renomeie o contrato ou ajuste o agrupamento.
+- **Estado do dashboard**: `results/_dashboard/*.state` (ignorado pelo git via
+  `results/_*`) e **não** é lido pelo gerador de relatório (que só varre `.json`).
+- **Reprodutibilidade**: use `--seed <fixo>` (mesmo seed entre pares) se quiser
+  rodadas pareadas; sem isso cada execução sorteia um seed (registrado no JSON).

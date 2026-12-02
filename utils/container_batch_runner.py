@@ -17,11 +17,81 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class BatchState:
+    """Minimal per-task progress for the dashboard (results/_dashboard/<algo>-<batch_id>.json).
+
+    Only start/finish boundaries are recorded: the dashboard does not need per-generation data.
+    Written atomically so a reader never sees a half-written file.
+    """
+
+    def __init__(self, algorithm, batch_id, metadata, tasks):
+        self.path = ROOT / "results" / "_dashboard" / f"{algorithm}-{batch_id}.state"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._data = {
+            "algorithm": algorithm,
+            "batch_id": batch_id,
+            "started_at": time.time(),
+            "updated_at": time.time(),
+            **metadata,
+            "tasks": [
+                {
+                    "i": i,
+                    "file": src,
+                    "contract": name,
+                    "rep": rep,
+                    "status": "pending",
+                    "container": None,
+                    "result": None,
+                    "log": None,
+                    "started_at": None,
+                    "finished_at": None,
+                    "seconds": None,
+                    "error": None,
+                }
+                for i, (src, name, rep) in enumerate(tasks)
+            ],
+        }
+        self._flush()
+
+    def _flush(self):
+        self._data["updated_at"] = time.time()
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        with open(tmp, "w") as fh:
+            json.dump(self._data, fh)
+        os.replace(tmp, self.path)
+
+    def start(self, index, container, result, log):
+        with self._lock:
+            self._data["tasks"][index].update(
+                status="running",
+                container=container,
+                result=result,
+                log=log,
+                started_at=time.time(),
+                finished_at=None,
+                seconds=None,
+                error=None,
+            )
+            self._flush()
+
+    def finish(self, index, success, error, seconds):
+        with self._lock:
+            self._data["tasks"][index].update(
+                status="done" if success else "failed",
+                finished_at=time.time(),
+                seconds=round(seconds, 2),
+                error=error,
+            )
+            self._flush()
 
 
 def load_config(path):
@@ -64,7 +134,7 @@ def _parse_mem(value):
         return None
 
 
-def run_task(index, base_path, source_file, contract_name, repetition, batch_id, extra_args, timeout):
+def run_task(index, base_path, source_file, contract_name, repetition, batch_id, extra_args, timeout, state):
     algorithm = get_algorithm(extra_args)
     stem = source_file.replace("/", "-").replace(".sol", "")
     result = ROOT / "results" / algorithm / f"{stem}-{contract_name}-{batch_id}-run{repetition:02d}.json"
@@ -81,6 +151,7 @@ def run_task(index, base_path, source_file, contract_name, repetition, batch_id,
     ]
 
     start = time.time()
+    state.start(index, name, str(result.relative_to(ROOT)), str(log_path.relative_to(ROOT)))
     with open(log_path, "w") as log_file:
         try:
             proc = subprocess.run(cmd, cwd=ROOT, stdout=log_file, stderr=subprocess.STDOUT, timeout=timeout)
@@ -89,6 +160,7 @@ def run_task(index, base_path, source_file, contract_name, repetition, batch_id,
         except subprocess.TimeoutExpired:
             subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             ok, error = False, f"timeout after {timeout}s"
+    state.finish(index, ok, error, time.time() - start)
 
     return {
         "source_file": source_file,
@@ -118,8 +190,8 @@ def main():
         print("No valid tasks found in configuration")
         sys.exit(1)
 
-    per_run_cpus = int(os.environ.get("FUZZ_CPUS", "2"))
-    per_run_mem = os.environ.get("FUZZ_MEM", "3g")
+    per_run_cpus = int(os.environ.get("FUZZ_CPUS", "1"))
+    per_run_mem = os.environ.get("FUZZ_MEM", "256m")
     vm_cpus = _docker_info("{{.NCPU}}")
     workers = args.processes or max(1, (int(vm_cpus) // per_run_cpus) if vm_cpus else 1)
     workers = min(workers, len(tasks))
@@ -143,11 +215,24 @@ def main():
         print(f"WARNING: {workers} x {per_run_mem} exceeds VM memory ({int(vm_mem) // 1024**3} GiB); "
               f"lower --processes or raise the colima memory")
 
-    batch_id = time.strftime("%Y%m%d-%H%M%S")
+    batch_id = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+    state = BatchState(
+        get_algorithm(extra_args),
+        batch_id,
+        {
+            "workers": workers,
+            "cpus": per_run_cpus,
+            "mem": per_run_mem,
+            "repetitions": args.repetitions,
+            "total_tasks": len(tasks),
+        },
+        tasks,
+    )
+
     failures = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(run_task, i, args.base_path, src, name, rep, batch_id, extra_args, args.timeout): (src, name)
+            pool.submit(run_task, i, args.base_path, src, name, rep, batch_id, extra_args, args.timeout, state): (src, name)
             for i, (src, name, rep) in enumerate(tasks)
         }
         for future in concurrent.futures.as_completed(futures):

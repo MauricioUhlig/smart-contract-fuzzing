@@ -15,6 +15,11 @@ to `colima start` for faster emulation).
 docker compose build            # build the image once (or after Dockerfile changes)
 ```
 
+Each fuzzer container is capped at 1 vCPU / 256 MB. To run N containers in parallel
+with 1 real vCPU each, the host needs at least N CPUs: on native Linux Docker sees all
+host cores (just keep N <= `nproc`, no VM/colima); on macOS/colima size the VM, e.g.
+`colima start --cpu 4 --memory 4` for 4 parallel runs.
+
 Run the fuzzer exactly like `python3 fuzzer/main.py`, through the wrappers (the repo is
 mounted at `/app`, so results and edits persist on the host):
 
@@ -40,9 +45,12 @@ With `-r <folder>` every execution writes its own
 (average/std across runs). For isonomic batches (one container per contract, `--repetitions N`):
 
 ```shell
-./batch-containers --processes 4 --repetitions 10 utils/result.json dataset/curated/ \
+FUZZ_CPUS=1 FUZZ_MEM=256m ./batch-containers --processes 4 --repetitions 10 \
+    utils/result.json dataset/curated/ \
     --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
 ```
+Each run needs ~1 core and <200 MB; 4 processes run in parallel. Full isonomy
+needs `processes × FUZZ_CPUS <= VM CPUs`.
 
 ## Installation Instructions
 

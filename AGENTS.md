@@ -51,6 +51,8 @@ utils/                   # orchestration + reporting (NOT part of the fuzzer pac
   solidity_parser.py     # extract {file, contracts} config from a folder of .sol files
                          #   --entrypoints: keep the inheritance-leaf contract (or all if ambiguous)
   container_batch_runner.py # host-side: one `docker compose run` container per contract
+                         #   writes per-task progress to results/_dashboard/*.state
+  dashboard.py           # host-side web dashboard (progress, failures, resources, logs)
   report.py              # pandas coverage analysis
   generate-report-csv.go # aggregate result JSONs -> CSV (Go)
   plot.py                # plot CSVs -> PNG
@@ -171,13 +173,18 @@ DivFuzz, batch runners, and reports.
    needs its own hard cap.
 4. `./batch-containers` (host-side, drives the Docker CLI) runs **one container per contract**,
    up to `--processes` at a time. This is the isonomic batch: every run gets the compose
-   `cpus`/`mem_limit`. Default concurrency = `VM CPUs / FUZZ_CPUS`; it warns when
+   `cpus`/`mem_limit`. Each run needs ~1 core and <200 MB, so `FUZZ_CPUS=1` + `FUZZ_MEM=256m`
+   is enough; run `--processes 4` (or more) in parallel. Full isonomy needs
+   `processes × FUZZ_CPUS <= VM CPUs`; with fewer cores the containers share the CPU
+   (on macOS/colima: `colima start --cpu 4 --memory 4` for 4 parallel; on native Linux
+   docker sees all host cores, so just keep `processes <= nproc` — no VM/colima).
+   Default concurrency = `VM CPUs / FUZZ_CPUS`; it warns when
    `--processes × FUZZ_MEM` exceeds VM memory. `--repetitions N` runs each contract N times,
    each into its own result file (`results/<algorithm>/<source>-<contract>-<batch-id>-runNN.json`) plus a
    `.log` per task (logs are gitignored via `*.log`). This is the way to collect samples for
    mean/std in the paper. Example:
    ```sh
-   FUZZ_CPUS=2 FUZZ_MEM=4g ./batch-containers --processes 4 --repetitions 10 \
+   FUZZ_CPUS=1 FUZZ_MEM=256m ./batch-containers --processes 4 --repetitions 10 \
        utils/result.json dataset/curated/ \
        --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
    ```

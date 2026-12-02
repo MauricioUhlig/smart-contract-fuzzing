@@ -9,7 +9,7 @@ services:
       - .:/app
     # Identical budget for every run. Override per shell with
     # FUZZ_CPUS / FUZZ_MEM (must fit the colima VM: CPU*N, MEM*N).
-    cpus: "${FUZZ_CPUS:-2}"
-    mem_limit: "${FUZZ_MEM:-3g}"
-    memswap_limit: "${FUZZ_MEM:-3g}"   # no swap headroom -> hard cap
+    cpus: "${FUZZ_CPUS:-1}"
+    mem_limit: "${FUZZ_MEM:-256m}"
+    memswap_limit: "${FUZZ_MEM:-256m}"   # no swap headroom -> hard cap
     pids_limit: 512
