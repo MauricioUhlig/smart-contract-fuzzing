@@ -11,7 +11,36 @@ import json
 from pathlib import Path
 from typing import List, Tuple, Dict, Any
 
-def extract_annotations_and_contracts(file_path: str) -> Dict[str, Any]:
+def _inheritance_entrypoints(source: str):
+    """Generic entrypoint selection from inheritance leaves.
+
+    Returns the set of contracts to keep:
+      - if exactly one inheritance leaf (a contract that is not the base of any other
+        contract in the file) -> that single leaf;
+      - otherwise (0 or >1 leaves, e.g. independent contracts) -> all deployable
+        contracts in the file, so every top-level contract is processed.
+    Returns None when the file has no candidate contracts (do not filter).
+    """
+    pattern = re.compile(
+        r"(?:(abstract)\s+)?(contract|interface|library)\s+([A-Za-z_]\w*)"
+        r"(?:\s+is\s+([^{]+?))?\s*\{", re.S)
+    definitions = []
+    for m in pattern.finditer(source):
+        abstract, kind, name, bases = m.groups()
+        base_names = [b.strip().split('.')[-1] for b in (bases or '').split(',') if b.strip()]
+        definitions.append((kind, name, bool(abstract), base_names))
+
+    candidates = [name for kind, name, abstract, _ in definitions
+                  if kind == "contract" and not abstract]
+    used_as_base = {base for _, _, _, bases in definitions for base in bases}
+    leaves = [name for name in candidates if name not in used_as_base]
+
+    if len(leaves) == 1:
+        return {leaves[0]}
+    return set(candidates) if candidates else None
+
+
+def extract_annotations_and_contracts(file_path: str, entrypoints: bool = False) -> Dict[str, Any]:
     """
     Extract contract names and annotations from a Solidity file.
     
@@ -33,6 +62,10 @@ def extract_annotations_and_contracts(file_path: str) -> Dict[str, Any]:
             # Remove comments for contract extraction first
             content_no_comments = re.sub(r'//.*', '', content)
             content_no_comments = re.sub(r'/\*.*?\*/', '', content_no_comments, flags=re.DOTALL)
+
+            # Optional: keep only entrypoints (inheritance leaves), or all contracts
+            # when the leaves rule cannot single one out.
+            selected = _inheritance_entrypoints(content_no_comments) if entrypoints else None
             
             # Extract contract names with their positions
             contract_patterns = [
@@ -144,6 +177,8 @@ def extract_annotations_and_contracts(file_path: str) -> Dict[str, Any]:
             
             # Sort the lists and add to result
             for contract in contracts_info:
+                if selected is not None and contract["name"] not in selected:
+                    continue
                 if contract["annotations"]["vulnerable_lines"] == [] and contract["annotations"]["reports"] == []:
                    final_contract = {
                     "name": contract["name"]
@@ -175,7 +210,7 @@ def _normalize_vulnerability_name(name: str) -> str:
     else:
         return name
 
-def get_solidity_contracts_with_annotations(folder_path: str) -> List[Dict[str, Any]]:
+def get_solidity_contracts_with_annotations(folder_path: str, entrypoints: bool = False) -> List[Dict[str, Any]]:
     """
     Get all Solidity files with their contracts and annotations.
     
@@ -203,7 +238,7 @@ def get_solidity_contracts_with_annotations(folder_path: str) -> List[Dict[str, 
     results = []
     
     for sol_file in sol_files:
-        file_info = extract_annotations_and_contracts(sol_file)
+        file_info = extract_annotations_and_contracts(sol_file, entrypoints=entrypoints)
         # Use relative path for cleaner output
         file_info["file"] = str(sol_file.relative_to(folder))
         # Remove empty contracts array if no contracts found
@@ -236,11 +271,17 @@ def main():
         type=str,
         help="Output file path for JSON results"
     )
+    parser.add_argument(
+        "--entrypoints",
+        action="store_true",
+        help="Keep only the inheritance-leaf contract; if the rule cannot single one out "
+             "(0 or multiple leaves), keep all contracts in the file"
+    )
     
     args = parser.parse_args()
     
     try:
-        files_info = get_solidity_contracts_with_annotations(args.folder)
+        files_info = get_solidity_contracts_with_annotations(args.folder, entrypoints=args.entrypoints)
         
         if not files_info:
             if args.json or args.output:

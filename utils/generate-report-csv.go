@@ -147,7 +147,8 @@ func parseJSONFile(filePath, rootFolder string) ([]Record, error) {
 	}
 
 	absPath, _ := filepath.Abs(filePath)
-	relPath, _ := filepath.Rel(rootFolder, absPath)
+	absRoot, _ := filepath.Abs(rootFolder)
+	relPath, _ := filepath.Rel(absRoot, absPath)
 	folder := filepath.Dir(relPath)
 	filename := filepath.Base(filePath)
 
@@ -158,17 +159,18 @@ func parseJSONFile(filePath, rootFolder string) ([]Record, error) {
 			algorithm = "unknown"
 		}
 
-		cumulativeTime := 0.0
+		// `generations[].time` is already cumulative since the run started, so use it
+		// directly (don't accumulate again). GenerationTime is the per-generation delta.
+		previousTime := 0.0
 		for _, gen := range contractData.Generations {
-			cumulativeTime += gen.Time
 			records = append(records, Record{
 				Filename:           filename,
 				RelativePath:       relPath,
 				Folder:             folder,
 				Contract:           contractName,
 				Generation:         gen.Generation,
-				TimeElapsed:        cumulativeTime,
-				GenerationTime:     gen.Time,
+				TimeElapsed:        gen.Time,
+				GenerationTime:     gen.Time - previousTime,
 				TotalTransactions:  gen.TotalTransactions,
 				UniqueTransactions: gen.UniqueTransactions,
 				CodeCoverage:       gen.CodeCoverage,
@@ -179,6 +181,7 @@ func parseJSONFile(filePath, rootFolder string) ([]Record, error) {
 				Tag:                contractData.Tag,
 				Algorithm:          algorithm,
 			})
+			previousTime = gen.Time
 		}
 	}
 	return records, nil
@@ -205,30 +208,43 @@ func enforceNonDecreasing(entries []stepEntry) {
 	}
 }
 
+// runKey identifies one execution of a contract. One JSON file == one run, so N
+// repetitions of the same contract stay independent samples instead of being merged.
+type runKey struct {
+	contract string
+	run      string
+}
+
 // computeSmoothedData builds aggregated time series for global, small, and large contracts.
-// It also ensures each contract's coverage is non-decreasing.
+// Coverage is made non-decreasing per run, then every time point is averaged over all runs
+// (contract x repetition) so mean/std reflect run-to-run variability.
 func computeSmoothedData(records []Record, interval, maxTime float64, threshold int) []SmoothRecord {
-	// Group records by algorithm and contract
-	byAlgo := make(map[string]map[string][]Record)
+	// Group records by algorithm, contract and run.
+	byAlgo := make(map[string]map[runKey][]Record)
 	for _, r := range records {
 		if byAlgo[r.Algorithm] == nil {
-			byAlgo[r.Algorithm] = make(map[string][]Record)
+			byAlgo[r.Algorithm] = make(map[runKey][]Record)
 		}
-		byAlgo[r.Algorithm][r.Contract] = append(byAlgo[r.Algorithm][r.Contract], r)
+		k := runKey{contract: r.Contract, run: r.RelativePath}
+		byAlgo[r.Algorithm][k] = append(byAlgo[r.Algorithm][k], r)
 	}
 
-	// Determine contract size classification per contract (based on max total_transactions)
+	// Classify contract size per algorithm using the max transactions over all its runs.
 	contractSize := make(map[string]map[string]bool) // algorithm -> contract -> true=large, false=small
-	for algo, contracts := range byAlgo {
+	for algo, runs := range byAlgo {
 		contractSize[algo] = make(map[string]bool)
-		for contract, recs := range contracts {
+		for k, recs := range runs {
 			maxTx := 0
 			for _, r := range recs {
 				if r.TotalTransactions > maxTx {
 					maxTx = r.TotalTransactions
 				}
 			}
-			contractSize[algo][contract] = maxTx > threshold
+			if maxTx > threshold {
+				contractSize[algo][k.contract] = true
+			} else if _, ok := contractSize[algo][k.contract]; !ok {
+				contractSize[algo][k.contract] = false
+			}
 		}
 	}
 
@@ -240,12 +256,12 @@ func computeSmoothedData(records []Record, interval, maxTime float64, threshold 
 	smoothRecords := []SmoothRecord{}
 
 	// For each algorithm
-	for algo, contracts := range byAlgo {
-		// Build step functions for each contract (code and branch)
-		codeSteps := make(map[string][]stepEntry)
-		branchSteps := make(map[string][]stepEntry)
+	for algo, runs := range byAlgo {
+		// Build one step function per run (code and branch)
+		codeSteps := make(map[runKey][]stepEntry)
+		branchSteps := make(map[runKey][]stepEntry)
 
-		for contract, recs := range contracts {
+		for k, recs := range runs {
 			// Sort records by time
 			sort.Slice(recs, func(i, j int) bool {
 				return recs[i].TimeElapsed < recs[j].TimeElapsed
@@ -256,17 +272,17 @@ func computeSmoothedData(records []Record, interval, maxTime float64, threshold 
 				code = append(code, stepEntry{time: r.TimeElapsed, value: r.CodeCoverage})
 				branch = append(branch, stepEntry{time: r.TimeElapsed, value: r.BranchCoverage})
 			}
-			// Enforce monotonicity
+			// Enforce monotonicity per run
 			enforceNonDecreasing(code)
 			enforceNonDecreasing(branch)
 
-			codeSteps[contract] = code
-			branchSteps[contract] = branch
+			codeSteps[k] = code
+			branchSteps[k] = branch
 		}
 
 		// For each coverage type
 		for _, coverageType := range []string{"code", "branch"} {
-			var steps map[string][]stepEntry
+			var steps map[runKey][]stepEntry
 			if coverageType == "code" {
 				steps = codeSteps
 			} else {
@@ -275,12 +291,12 @@ func computeSmoothedData(records []Record, interval, maxTime float64, threshold 
 
 			// For each time point
 			for _, tp := range timePoints {
-				// Collect values for global, small, large
+				// Collect one value per (contract, run) sample
 				globalVals := []float64{}
 				smallVals := []float64{}
 				largeVals := []float64{}
 
-				for contract, step := range steps {
+				for k, step := range steps {
 					// Binary search for latest value at or before tp
 					idx := sort.Search(len(step), func(i int) bool {
 						return step[i].time > tp
@@ -288,7 +304,7 @@ func computeSmoothedData(records []Record, interval, maxTime float64, threshold 
 					if idx > 0 {
 						val := step[idx-1].value
 						globalVals = append(globalVals, val)
-						if contractSize[algo][contract] {
+						if contractSize[algo][k.contract] {
 							largeVals = append(largeVals, val)
 						} else {
 							smallVals = append(smallVals, val)

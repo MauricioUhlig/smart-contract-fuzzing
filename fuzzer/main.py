@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import json
+import uuid
 import solcx
 import random
 import logging
@@ -206,17 +207,14 @@ def main():
 
     logger = initialize_logger("Main    ")
 
-    # Check if contract has already been analyzed
-    if args.results and os.path.exists(args.results):
-        if args.results.endswith(".json"):
-            resultJson = args.results
-        else:
-            resultJson = args.results + '/' + os.path.splitext(os.path.basename(args.contract))[0] + '.json'
-        
-        if os.path.exists(resultJson):
-            os.remove(resultJson)
-            logger.info("Contract "+str(args.source)+" has already been analyzed: "+str(resultJson))
-            # sys.exit(0)
+    # Unique id per execution: repeated runs (e.g. for averaging) never overwrite each other.
+    # When -r is a folder the result file is written as <tag-><contract>-<run_id>.json.
+    args.run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+
+    # An explicit .json target is overwritten (single-file mode). A folder keeps every run.
+    if args.results and args.results.endswith(".json") and os.path.exists(args.results):
+        os.remove(args.results)
+        logger.info("Contract "+str(args.source)+" has already been analyzed: "+str(args.results))
 
     # Initializing random
     if args.seed:

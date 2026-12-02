@@ -25,12 +25,14 @@ def load_json_config(json_file):
 
 def invoke_fuzzer(source_file, contract_name, annotations, extra_args):
     """Invoke the fuzzer with the specified arguments"""
-    # Build the command
+    # Pass the results folder (not a fixed file): the fuzzer writes one uniquely
+    # named file per execution, so repeated runs never overwrite each other.
+    algorithm = extra_args[extra_args.index('--algorithm') + 1] if '--algorithm' in extra_args else "confuzzius"
     cmd = [
         "python3", "fuzzer/main.py",
         "--source", "examples/"+source_file,
         "--contract", contract_name,
-        "-r", "results/"+ extra_args[(extra_args.index('--algorithm')+1)]+ '/'+ source_file.replace('/', '-').replace(".sol", '.json')
+        "-r", "results/" + algorithm
     ]
 
     

@@ -60,18 +60,18 @@ def create_coverage_dataframe(json_data: List[Dict[str, Any]]) -> pd.DataFrame:
         
         if contract_name in file_data and 'generations' in file_data[contract_name]:
             generations = file_data[contract_name]['generations']
-            cumulative_time = 0
+            # `time` is already cumulative since the run started; use it directly.
+            previous_time = 0
             
             for gen_data in generations:
-                cumulative_time += gen_data['time']
                 record = {
                     'filename': filename,
                     'relative_path': relative_path,
                     'folder': folder,
                     'contract': contract_name,
                     'generation': gen_data['generation'],
-                    'time_elapsed': cumulative_time,
-                    'generation_time': gen_data['time'],
+                    'time_elapsed': gen_data['time'],
+                    'generation_time': gen_data['time'] - previous_time,
                     'total_transactions': gen_data['total_transactions'],
                     'unique_transactions': gen_data['unique_transactions'],
                     'code_coverage': gen_data['code_coverage'],
@@ -83,6 +83,7 @@ def create_coverage_dataframe(json_data: List[Dict[str, Any]]) -> pd.DataFrame:
                     'algorithm': file_data[contract_name].get('algorithm', 'unknown')
                 }
                 records.append(record)
+                previous_time = gen_data['time']
     
     return pd.DataFrame(records)
 
@@ -111,12 +112,14 @@ def create_smooth_time_series_with_std(df: pd.DataFrame, time_interval: float = 
             if time_point > max_time:
                 continue
                 
-            # Find all data points at or before this time point for each contract
+            # One sample per (contract, run): each JSON file is one independent execution.
             code_coverage_values = []
             branch_coverage_values = []
-            for contract in algorithm_data['contract'].unique():
-                contract_data = algorithm_data[algorithm_data['contract'] == contract]
-                time_slice = contract_data[contract_data['time_elapsed'] <= time_point]
+            runs = algorithm_data[['contract', 'relative_path']].drop_duplicates()
+            for contract, relative_path in runs.itertuples(index=False):
+                run_data = algorithm_data[(algorithm_data['contract'] == contract) &
+                                          (algorithm_data['relative_path'] == relative_path)]
+                time_slice = run_data[run_data['time_elapsed'] <= time_point].sort_values('time_elapsed')
                 if not time_slice.empty:
                     latest_data = time_slice.iloc[-1]
                     code_coverage_values.append(latest_data['code_coverage'])
@@ -453,13 +456,14 @@ def generate_enhanced_report(df: pd.DataFrame, smooth_df: pd.DataFrame, output_d
             f.write(variability_stats.to_string())
             f.write("\n\n")
         
-        # Final coverage with variability
+        # Final coverage with variability: last value per (contract, run), then across runs.
         f.write("FINAL COVERAGE STATISTICS:\n")
         f.write("-" * 30 + "\n")
         
-        final_coverage = df.groupby(['algorithm', 'contract']).agg({
-            'code_coverage': 'last'
-        }).reset_index()
+        final_coverage = (df.sort_values('time_elapsed')
+                            .groupby(['algorithm', 'contract', 'relative_path'])
+                            .agg({'code_coverage': 'last'})
+                            .reset_index())
         
         final_stats = final_coverage.groupby('algorithm').agg({
             'code_coverage': ['mean', 'std', 'min', 'max']

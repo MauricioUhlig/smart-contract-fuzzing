@@ -49,6 +49,7 @@ utils/                   # orchestration + reporting (NOT part of the fuzzer pac
   batch_invoker.py       # sequential batch runner over a JSON config
   parallel_batch_runner.py # threaded multicore batch runner
   solidity_parser.py     # extract {file, contracts} config from a folder of .sol files
+                         #   --entrypoints: keep the inheritance-leaf contract (or all if ambiguous)
   container_batch_runner.py # host-side: one `docker compose run` container per contract
   report.py              # pandas coverage analysis
   generate-report-csv.go # aggregate result JSONs -> CSV (Go)
@@ -141,6 +142,10 @@ DivFuzz, batch runners, and reports.
 
 1. `utils/solidity_parser.py <folder> --json --output config.json` extracts a config:
    `[{"file": "...", "contracts": [{"name": "...", "annotations": {...}}]}]`.
+   `--entrypoints` keeps only the inheritance-leaf contract of each file (a contract that is not
+   the base of any other in that file); if the rule cannot single one out (0 or multiple leaves,
+   e.g. independent contracts), it keeps **all** contracts of the file. It is generic — no
+   filename or annotation heuristics.
 2. Run it:
    ```sh
    # sequential
@@ -148,8 +153,9 @@ DivFuzz, batch runners, and reports.
    # parallel (threads; each task is a subprocess)
    python3 utils/parallel_batch_runner.py config.json <base_path> --algorithm divfuzz ...
    ```
-   Both write to `results/<algorithm>/<source-with-dashes>.json`. Extra args are forwarded
-   verbatim to `fuzzer/main.py`.
+   Both pass the folder `results/<algorithm>` to `-r`; the fuzzer writes one uniquely named
+   file per execution (see Results format), so repeated runs are never overwritten. Extra args
+   are forwarded verbatim to `fuzzer/main.py`.
 3. Through Docker (the batch scripts spawn `python3 fuzzer/main.py` as a subprocess, so they
    must run *inside* the container — the wrappers override the image entrypoint):
    ```sh
@@ -166,11 +172,13 @@ DivFuzz, batch runners, and reports.
 4. `./batch-containers` (host-side, drives the Docker CLI) runs **one container per contract**,
    up to `--processes` at a time. This is the isonomic batch: every run gets the compose
    `cpus`/`mem_limit`. Default concurrency = `VM CPUs / FUZZ_CPUS`; it warns when
-   `--processes × FUZZ_MEM` exceeds VM memory. It writes the same
-   `results/<algorithm>/<source-with-dashes>.json` plus a `.log` per task (logs are gitignored
-   via `*.log`). Example:
+   `--processes × FUZZ_MEM` exceeds VM memory. `--repetitions N` runs each contract N times,
+   each into its own result file (`results/<algorithm>/<source>-<contract>-<batch-id>-runNN.json`) plus a
+   `.log` per task (logs are gitignored via `*.log`). This is the way to collect samples for
+   mean/std in the paper. Example:
    ```sh
-   FUZZ_CPUS=2 FUZZ_MEM=4g ./batch-containers --processes 4 utils/result.json dataset/curated/ \
+   FUZZ_CPUS=2 FUZZ_MEM=4g ./batch-containers --processes 4 --repetitions 10 \
+       utils/result.json dataset/curated/ \
        --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
    ```
 
@@ -178,10 +186,17 @@ DivFuzz, batch runners, and reports.
 
 Each result file is a JSON object keyed by contract name, with:
 `errors`, `generations` (list of `{generation, time, total_transactions,
-unique_transactions, code_coverage, branch_coverage}`), `transactions`, `code_coverage`,
+unique_transactions, code_coverage, branch_coverage}`, where **`time` is cumulative seconds
+since the run started**, not a per-generation delta), `transactions`, `code_coverage`,
 `branch_coverage`, `execution_time`, `memory_consumption`, `address_under_test`, `seed`,
-`tag`, `algorithm`. The report pipeline and Go generator read exactly these fields — keep
-them stable.
+`tag`, `algorithm`, `run_id`. The report pipeline and Go generator read exactly these fields —
+keep them stable.
+
+**One file per execution.** When `-r` is a folder, the filename is
+`<folder>/<tag-><contract>-<run_id>.json` (`run_id` = timestamp+random, minted in
+`main.py:main`). Repeated runs of the same contract therefore never overwrite each other. An
+explicit `-r ...json` file is still a single-target overwrite. Keep every run: the report
+generator treats **each file as one independent run** and averages across runs.
 
 ## Reporting pipeline
 
@@ -216,8 +231,9 @@ cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
   `launch_argument_parser` before using them.
 - Operator selection in `Fuzzer.run` uses sequential `if data_dependency` / `if diversity ...
   else ...`; enabling both means the `--diversity` branch wins. Check before tuning.
-- `-r` with a folder writes `<folder>/<contract>.json`; a stale matching file is deleted
-  before the run (`main.py:main`).
+- `-r` with a folder writes a **new file per run** (`<tag-><contract>-<run_id>.json`) and
+  never deletes/reuses an existing one. Only an explicit `-r ...json` target is overwritten
+  (`main.py:main`).
 - `.gitignore` allows `results/` to be committed (the ignore is commented out) — be deliberate
   about adding large result trees. Scratch output under `results/_*/` and
   `docker-compose.override.yml` are ignored.
@@ -225,8 +241,8 @@ cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
   works in the container because the `Dockerfile` pre-places `~/.solcx/solc-v0.4.26`. Add more
   versions the same way (download the release asset to `~/.solcx/solc-v<ver>`, `chmod +x`),
   don't rely on `install_solc`.
-- Parallel Docker runs are isolated containers, but `-r <folder>` deletes any existing
-  `<folder>/<contract>.json` before running (`main.py:main`) — give concurrent runs distinct
-  `-r` folders or contract names.
+- Parallel Docker runs are isolated containers and `-r <folder>` now gives each run a unique
+  filename, so concurrent runs (even of the same contract) do not overwrite. Only an explicit
+  `-r <file>.json` shared by several concurrent runs can collide.
 - No automated tests exist. Verify changes by running the fuzzer on a small example
   (e.g. `examples/RemiCoin`) with low `-g`/`-t` and inspecting the emitted JSON + logs.

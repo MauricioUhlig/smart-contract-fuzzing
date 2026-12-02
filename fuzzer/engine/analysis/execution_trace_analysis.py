@@ -746,25 +746,28 @@ class ExecutionTraceAnalyzer(OnTheFlyAnalysis):
         # Save the executuon metadata
         self.env.results["tag"] = self.env.args.tag
         self.env.results["algorithm"] = self.env.args.algorithm
+        self.env.results["run_id"] = getattr(self.env.args, "run_id", None)
 
 
-        #  Write results to file
+        #  Write results to file
         if self.env.args.results:
-            results = {}
             if self.env.args.results.lower().endswith(".json"):
-                if os.path.exists(self.env.args.results):
-                    with open(self.env.args.results, 'r') as file:
-                        results = json.load(file)
-                results[self.env.contract_name] = self.env.results
-                with open(self.env.args.results, 'w') as file:
-                    json.dump(results, file)
+                result_path = self.env.args.results
             else:
-                if os.path.exists(self.env.args.results + '/' + os.path.splitext(os.path.basename(self.env.contract_name))[0] + '.json'):
-                    with open(self.env.args.results + '/' + os.path.splitext(os.path.basename(self.env.contract_name))[0] + '.json', 'r') as file:
-                        results = json.load(file)
-                results[self.env.contract_name] = self.env.results
-                with open(self.env.args.results + '/' + os.path.splitext(os.path.basename(self.env.contract_name))[0] + '.json', 'w') as file:
-                    json.dump(results, file)
+                # One file per run so repeated executions are isolated.
+                os.makedirs(self.env.args.results, exist_ok=True)
+                tag = str(self.env.args.tag) + "-" if getattr(self.env.args, "tag", None) else ""
+                run_id = getattr(self.env.args, "run_id", None) or time.strftime("%Y%m%d-%H%M%S")
+                base = os.path.splitext(os.path.basename(self.env.contract_name))[0]
+                result_path = os.path.join(self.env.args.results, f"{tag}{base}-{run_id}.json")
+
+            results = {}
+            if os.path.exists(result_path):
+                with open(result_path, 'r') as file:
+                    results = json.load(file)
+            results[self.env.contract_name] = self.env.results
+            with open(result_path, 'w') as file:
+                json.dump(results, file)
 
         diff = list(set(self.env.code_coverage).symmetric_difference(set([hex(x) for x in self.env.overall_pcs])))
         self.logger.debug("Instructions not executed: %s", sorted(diff))

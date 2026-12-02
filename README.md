@@ -35,6 +35,15 @@ wait
 
 `./fuzz` is the wrapper without a default algorithm (pass `--algorithm` yourself).
 
+With `-r <folder>` every execution writes its own
+`<folder>/<tag-><contract>-<run_id>.json`, so running the same contract N times keeps N files
+(average/std across runs). For isonomic batches (one container per contract, `--repetitions N`):
+
+```shell
+./batch-containers --processes 4 --repetitions 10 utils/result.json dataset/curated/ \
+    --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
+```
+
 ## Installation Instructions
 
 ### 1. Install Requirements

@@ -36,12 +36,14 @@ def invoke_fuzzer(base_path: str, task: Dict[str, Any]) -> Dict[str, Any]:
     contract_name = task['contract_name']
     extra_args = task['extra_args']
     
-    # Build the command
+    # Pass the results folder (not a fixed file): the fuzzer writes one uniquely
+    # named file per execution, so repeated runs never overwrite each other.
+    algorithm = extra_args[extra_args.index('--algorithm') + 1] if '--algorithm' in extra_args else "confuzzius"
     cmd = [
         "python3", "fuzzer/main.py",
         "--source", base_path + source_file,
         "--contract", contract_name,
-        "-r", f"results/{extra_args[(extra_args.index('--algorithm')+1)]}/{source_file.replace('/', '-').replace('.sol', '.json')}"
+        "-r", f"results/{algorithm}"
     ]
     
     # Add extra arguments

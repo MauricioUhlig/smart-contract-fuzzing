@@ -64,9 +64,10 @@ def _parse_mem(value):
         return None
 
 
-def run_task(index, base_path, source_file, contract_name, extra_args, timeout):
+def run_task(index, base_path, source_file, contract_name, repetition, batch_id, extra_args, timeout):
     algorithm = get_algorithm(extra_args)
-    result = ROOT / "results" / algorithm / source_file.replace("/", "-").replace(".sol", ".json")
+    stem = source_file.replace("/", "-").replace(".sol", "")
+    result = ROOT / "results" / algorithm / f"{stem}-{contract_name}-{batch_id}-run{repetition:02d}.json"
     result.parent.mkdir(parents=True, exist_ok=True)
     log_path = result.with_suffix(".log")
 
@@ -92,6 +93,7 @@ def run_task(index, base_path, source_file, contract_name, extra_args, timeout):
     return {
         "source_file": source_file,
         "contract": contract_name,
+        "repetition": repetition,
         "success": ok,
         "error": error,
         "seconds": time.time() - start,
@@ -104,11 +106,14 @@ def main():
     parser.add_argument("json_file", help="Batch config produced by ./parse")
     parser.add_argument("base_path", help="Prefix for the config's relative source paths")
     parser.add_argument("--processes", "-p", type=int, help="Max concurrent containers (default: VM CPUs / FUZZ_CPUS)")
+    parser.add_argument("--repetitions", "-R", type=int, default=1, help="Runs per contract, isolated in distinct files (default: 1)")
     parser.add_argument("--timeout", type=int, default=21600, help="Wall-clock timeout per task in seconds (default: 21600)")
     args, extra_args = parser.parse_known_args()
 
     config = load_config(args.json_file)
-    tasks = list(collect_tasks(config))
+    tasks = [(src, name, rep)
+             for src, name in collect_tasks(config)
+             for rep in range(args.repetitions)]
     if not tasks:
         print("No valid tasks found in configuration")
         sys.exit(1)
@@ -130,24 +135,26 @@ def main():
         print(warmup.stderr)
         sys.exit(1)
 
-    print(f"{len(tasks)} tasks | {workers} at a time | per-run cpus={per_run_cpus} mem={per_run_mem} "
-          f"(VM cpus={vm_cpus or '?'})")
+    print(f"{len(tasks)} tasks | {workers} at a time | {args.repetitions} run(s)/contract | "
+          f"per-run cpus={per_run_cpus} mem={per_run_mem} (VM cpus={vm_cpus or '?'})")
     vm_mem = _docker_info("{{.MemTotal}}")
     wanted_mem = _parse_mem(per_run_mem)
     if vm_mem and wanted_mem and workers * wanted_mem > int(vm_mem):
         print(f"WARNING: {workers} x {per_run_mem} exceeds VM memory ({int(vm_mem) // 1024**3} GiB); "
               f"lower --processes or raise the colima memory")
 
+    batch_id = time.strftime("%Y%m%d-%H%M%S")
     failures = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(run_task, i, args.base_path, src, name, extra_args, args.timeout): (src, name)
-            for i, (src, name) in enumerate(tasks)
+            pool.submit(run_task, i, args.base_path, src, name, rep, batch_id, extra_args, args.timeout): (src, name)
+            for i, (src, name, rep) in enumerate(tasks)
         }
         for future in concurrent.futures.as_completed(futures):
             r = future.result()
             status = "ok" if r["success"] else "FAILED"
-            print(f"[{status}] {r['source_file']} -> {r['contract']} ({r['seconds']:.1f}s) {r['error'] or ''}".rstrip())
+            print(f"[{status}] {r['source_file']} -> {r['contract']} run{r['repetition']:02d} "
+                  f"({r['seconds']:.1f}s) {r['error'] or ''}".rstrip())
             failures += 0 if r["success"] else 1
 
     print(f"\nSummary: {len(tasks) - failures}/{len(tasks)} succeeded")
