@@ -153,7 +153,10 @@ class DivFuzzEngine:
                 
                 # Calculate divfuzz fitness (individual + population-based)
                 fitness_scores = self._calculate_divfuzz_fitness(env)
-                
+
+                def fitness_lookup(individual, _scores=fitness_scores):
+                    return _scores.get(individual.hash, 0.0)
+
                 # Create new generation using diversity-aware operators
                 new_population = []
 
@@ -163,7 +166,7 @@ class DivFuzzEngine:
 
                 while len(new_population) < self.population.size:
                     # Diversity-based selection
-                    parents = self.selection.select(self.population, fitness=self.fitness)
+                    parents = self.selection.select(self.population, fitness=fitness_lookup)
                     
                     # Crossover.
                     children = self.crossover.cross(*parents)

@@ -11,6 +11,8 @@ POPULATION_SIZE = None
 GENERATIONS = 10
 # Global timeout in seconds
 GLOBAL_TIMEOUT = None
+# Default random seed used when --seed is not provided
+SEED = 42
 # Probability of crossover
 PROBABILITY_CROSSOVER = 0.9
 # Probability of mutation

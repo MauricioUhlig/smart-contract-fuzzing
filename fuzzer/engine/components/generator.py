@@ -154,7 +154,7 @@ class Generator:
         self.contract = contract
 
         # Pools
-        self.function_circular_buffer = CircularSet(set_size=len(self.interface), initial_set=set(self.interface))
+        self.function_circular_buffer = CircularSet(set_size=len(self.interface), initial_set=sorted(self.interface))
         self.accounts_pool = {}
         self.amounts_pool = {}
         self.arguments_pool = {}

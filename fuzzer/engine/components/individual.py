@@ -3,6 +3,7 @@
 
 import sys
 import random
+import hashlib
 
 from copy import deepcopy, copy
 from eth_abi import encode_abi
@@ -21,7 +22,7 @@ class Individual():
     def hash(self):
         if not self.solution:
             self.solution = self.decode()
-        return str(hash(str([tx for tx in self.solution])))
+        return hashlib.sha1(str([tx for tx in self.solution]).encode()).hexdigest()
 
     def init(self, chromosome=None):
         if not chromosome:

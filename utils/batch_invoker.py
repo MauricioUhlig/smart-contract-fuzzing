@@ -43,7 +43,8 @@ def invoke_fuzzer(source_file, contract_name, annotations, extra_args):
     
     try:
         # Execute the command
-        result = subprocess.run(cmd, check=True, capture_output=True, text=True)
+        result = subprocess.run(cmd, check=True, capture_output=True, text=True,
+                               env={**os.environ, "PYTHONHASHSEED": "0"})
         print("Fuzzer execution completed successfully")
         print("Output:", result.stdout)
         if result.stderr:

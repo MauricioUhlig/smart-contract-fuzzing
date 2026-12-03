@@ -25,6 +25,7 @@ class ExecutionTraceAnalyzer(OnTheFlyAnalysis):
         self.logger = initialize_logger("Analysis")
         self.env = fuzzing_environment
         self.symbolic_execution_count = 0
+        self.total_symbolic_execution_count = 0
 
     def setup(self, ng, engine):
         pass
@@ -98,6 +99,7 @@ class ExecutionTraceAnalyzer(OnTheFlyAnalysis):
 
         if len(self.env.code_coverage) == self.env.previous_code_coverage_length:
             self.symbolic_execution(population.indv_generator)
+            self.total_symbolic_execution_count += 1
             if self.symbolic_execution_count == settings.MAX_SYMBOLIC_EXECUTION:
                 del population.individuals[:]
                 population.init()
@@ -742,6 +744,7 @@ class ExecutionTraceAnalyzer(OnTheFlyAnalysis):
         self.env.results["memory_consumption"] = psutil.Process(os.getpid()).memory_info().rss/1024/1024
         self.env.results["address_under_test"] = self.env.population.indv_generator.contract
         self.env.results["seed"] = self.env.seed
+        self.env.results["symbolic_execution_calls"] = self.total_symbolic_execution_count
 
         # Save the executuon metadata
         self.env.results["tag"] = self.env.args.tag

@@ -135,7 +135,8 @@ Key flags (`fuzzer/main.py:launch_argument_parser`):
 - `--data-dependency 0|1`, `--diversity 0|1`, `--constraint-solving 0|1`,
   `--environmental-instrumentation 0|1`
 - DivFuzz weights: `-dw/--data-dependency-weight`, `-bw/--branch-weight`, `-uw/--unique-branch-weight`
-- `-r/--results` output folder or `.json`; `--seed`; `--cfg` (emit CFG PDF); `-v`
+- `-r/--results` output folder or `.json`; `--seed` (int, default `settings.SEED = 42`,
+  recorded in each result as `seed`); `--cfg` (emit CFG PDF); `-v`
 
 VS Code launch configs (`.vscode/launch.json`) are the canonical examples for Confuzzius,
 DivFuzz, batch runners, and reports.
@@ -251,5 +252,13 @@ cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
 - Parallel Docker runs are isolated containers and `-r <folder>` now gives each run a unique
   filename, so concurrent runs (even of the same contract) do not overwrite. Only an explicit
   `-r <file>.json` shared by several concurrent runs can collide.
+- **Seed/determinism**: both algorithms use one global Python RNG, seeded once with
+  `settings.SEED` (default `42`) or `--seed N` (int; `0` is valid) and re-seeded per
+  contract in `Fuzzer.run`. `Individual.hash` is a stable sha1 and the generator's
+  function buffer is sorted, so `PYTHONHASHSEED` no longer affects ordering; batch
+  runners export `PYTHONHASHSEED=0`. With `-g`, runs are reproducible on small
+  contracts; residual variation on complex ones comes from the z3 solver timeout
+  (`settings.SOLVER_TIMEOUT`, 100 ms) returning `unknown`, plus timing fields. `-t`
+  is wall-clock and never deterministic. The z3 solver also gets `random_seed`.
 - No automated tests exist. Verify changes by running the fuzzer on a small example
   (e.g. `examples/RemiCoin`) with low `-g`/`-t` and inspecting the emitted JSON + logs.

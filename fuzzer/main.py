@@ -78,6 +78,9 @@ class Fuzzer:
                                       abi=abi)
 
     def run(self):
+        # Re-seed so each contract is reproducible from the same starting point,
+        # even when several contracts share a single run.
+        random.seed(self.env.seed)
         contract_address = None
         self.instrumented_evm.create_fake_accounts()
 
@@ -149,14 +152,14 @@ class Fuzzer:
                                 size=settings.POPULATION_SIZE if settings.POPULATION_SIZE else size).init()
         
         # Create genetic operators
-        if self.args.data_dependency:
-            selection = DataDependencyLinearRankingSelection(env=self.env)
-            crossover = DataDependencyCrossover(pc=settings.PROBABILITY_CROSSOVER, env=self.env)
-            mutation = Mutation(pm=settings.PROBABILITY_MUTATION)
         if self.args.diversity:
             selection = DiversityLinearRankingSelection(env=self.env)
             crossover = DiversityCrossover(pc=settings.PROBABILITY_CROSSOVER)
             mutation = DiversityMutation(pm=settings.PROBABILITY_MUTATION)
+        elif self.args.data_dependency:
+            selection = DataDependencyLinearRankingSelection(env=self.env)
+            crossover = DataDependencyCrossover(pc=settings.PROBABILITY_CROSSOVER, env=self.env)
+            mutation = Mutation(pm=settings.PROBABILITY_MUTATION)
         else:
             selection = LinearRankingSelection()
             crossover = DataDependencyCrossover(pc=settings.PROBABILITY_CROSSOVER, env=self.env)
@@ -217,13 +220,10 @@ def main():
         logger.info("Contract "+str(args.source)+" has already been analyzed: "+str(args.results))
 
     # Initializing random
-    if args.seed:
-        seed = args.seed
-        if not "PYTHONHASHSEED" in os.environ:
-            logger.debug("Please set PYTHONHASHSEED to '1' for Python's hash function to behave deterministically.")
-    else:
-        seed = random.random()
+    seed = args.seed if args.seed is not None else settings.SEED
     random.seed(seed)
+    if "PYTHONHASHSEED" not in os.environ:
+        logger.debug("Please set PYTHONHASHSEED to '1' for Python's hash function to behave deterministically.")
     logger.title("Initializing seed to %s", seed)
 
     # Initialize EVM
@@ -233,6 +233,7 @@ def main():
     # Create Z3 solver instance
     solver = Solver()
     solver.set("timeout", settings.SOLVER_TIMEOUT)
+    solver.set("random_seed", abs(int(seed)) % (2**31 - 1))
 
     # Parse blockchain state if provided
     blockchain_state = []
@@ -336,7 +337,7 @@ def launch_argument_parser():
     # Miscellaneous parameters
     parser.add_argument("-r", "--results", type=str, help="Folder or JSON file where results should be stored.")
     parser.add_argument("--tag", type=str, help="Tag to prefix the result file name.")
-    parser.add_argument("--seed", type=float, help="Initialize the random number generator with a given seed.")
+    parser.add_argument("--seed", type=int, help="Initialize the random number generator with a given seed (default: " + str(settings.SEED) + ").")
     parser.add_argument("--cfg", help="Build control-flow graph and highlight code coverage.", action="store_true")
     parser.add_argument("--rpc-host", help="Ethereum client RPC hostname.", action="store", dest="rpc_host", type=str)
     parser.add_argument("--rpc-port", help="Ethereum client RPC port.", action="store", dest="rpc_port", type=int)

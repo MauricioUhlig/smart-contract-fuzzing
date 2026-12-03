@@ -40,6 +40,50 @@ wait
 
 `./fuzz` is the wrapper without a default algorithm (pass `--algorithm` yourself).
 
+## Reproducibility (seed)
+
+Both algorithms share one global Python RNG, seeded once per run. The default is
+`SEED = 42` in `fuzzer/utils/settings.py`; pass `--seed N` (integer) to override it.
+The resolved seed is recorded in every result JSON under `seed`.
+
+```shell
+./divfuzz ... --seed 42
+./confuzzius ... --seed 42   # same seed across algorithms for paired comparisons
+```
+
+With a fixed seed, coverage/branches/transactions are reproducible for small contracts.
+Residual variation can still appear on complex contracts because the z3 solver timeout
+(`settings.SOLVER_TIMEOUT`, 100 ms) may return `unknown` depending on CPU load. Timing
+fields (`execution_time`, `memory_consumption`, `transactions.per_second`,
+`generations[].time`, detector `errors[].time`) always vary. `-t` (wall-clock timeout)
+is inherently non-deterministic; use `-g` for strictly comparable runs. The batch runners
+export `PYTHONHASHSEED=0`; for direct runs, set it too if you need byte-stable set order.
+
+## Running on a remote host (homelab)
+
+When the `homelab` server (x86_64 Ubuntu, Docker installed) is reachable, runs can be
+offloaded to it instead of the local Docker VM. Its SSH key is already configured, so
+`ssh homelab` works without a password. No amd64 emulation is needed there.
+
+```shell
+# push the repo (results/online-datasets stay local; .git optional)
+rsync -az --exclude results --exclude online-datasets --exclude .git \
+    ./ homelab:smart-contract-fuzzing/
+
+# build the image once on the server
+ssh homelab 'cd smart-contract-fuzzing && docker compose build'
+
+# run exactly as locally
+ssh homelab 'cd smart-contract-fuzzing && ./divfuzz \
+    -s examples/TokenSale/contracts/TokenSale.sol -c TokenSale \
+    --solc v0.4.26 --evm byzantium -t 30 -dw 1.2 -bw 0.8 --diversity 1'
+
+# results are written on the server; pull them back when done
+rsync -az homelab:smart-contract-fuzzing/results/ ./results/
+```
+
+The server currently has 4 cores, so cap `./batch-containers --processes` at 4.
+
 With `-r <folder>` every execution writes its own
 `<folder>/<tag-><contract>-<run_id>.json`, so running the same contract N times keeps N files
 (average/std across runs). For isonomic batches (one container per contract, `--repetitions N`):
@@ -158,7 +202,7 @@ optional arguments:
                         Folder or JSON file where results should be stored.
   --tag TAG             Tag to prefix the result file name.
   --seed SEED           Initialize the random number generator with a given
-                        seed.
+                        seed (default: 42).
   --cfg                 Build control-flow graph and highlight code coverage.
   --rpc-host RPC_HOST   Ethereum client RPC hostname.
   --rpc-port RPC_PORT   Ethereum client RPC port.

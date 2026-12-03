@@ -16,6 +16,7 @@ FOLDER=dataset/curated/unsafe_delegatecall   # pasta com os .sol (relativa ao re
 EXPERIMENT=unsafe_delegatecall               # nome do experimento (config/relatório)
 REPS=3                                        # execuções por contrato
 TIMEOUT=60                                    # -t do fuzzer (segundos)
+SEED=42                                       # seed fixo (default do fuzzer: 42)
 SOLC=v0.4.26
 EVM=byzantium
 
@@ -97,7 +98,7 @@ isso use o relatório da seção 7.
 FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM ./batch-containers \
   "utils/result-$EXPERIMENT.json" "$FOLDER" \
   --processes $PROCESSES --repetitions $REPS \
-  --algorithm divfuzz --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" \
+  --algorithm divfuzz --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" --seed "$SEED" \
   --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
   --data-dependency-weight 0.6 --branch-weight 1 --unique-branch-weight 2.0 --diversity 1
 ```
@@ -111,7 +112,7 @@ Confuzzius usa `--data-dependency 1` (config "Confuzzius - Original"); os pesos
 FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM ./batch-containers \
   "utils/result-$EXPERIMENT.json" "$FOLDER" \
   --processes $PROCESSES --repetitions $REPS \
-  --algorithm confuzzius --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" \
+  --algorithm confuzzius --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" --seed "$SEED" \
   --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
   --data-dependency 1
 ```
@@ -142,7 +143,7 @@ for algo in ("divfuzz", "confuzzius"):
         d = json.load(open(f)); name = list(d)[0]; r = d[name]
         g = r["generations"][-1] if r["generations"] else {}
         print(f"  {os.path.basename(f)[:46]:46s} {name:12s} code={g.get('code_coverage',0):6.2f} "
-              f"branch={g.get('branch_coverage',0):6.2f} gens={len(r['generations'])} seed={r['seed']:.4f}")
+              f"branch={g.get('branch_coverage',0):6.2f} gens={len(r['generations'])} seed={r['seed']}")
 EOF
 ```
 
@@ -209,5 +210,13 @@ EOF
   nome de contrato). Para separar, renomeie o contrato ou ajuste o agrupamento.
 - **Estado do dashboard**: `results/_dashboard/*.state` (ignorado pelo git via
   `results/_*`) e **não** é lido pelo gerador de relatório (que só varre `.json`).
-- **Reprodutibilidade**: use `--seed <fixo>` (mesmo seed entre pares) se quiser
-  rodadas pareadas; sem isso cada execução sorteia um seed (registrado no JSON).
+- **Reprodutibilidade / seed**: o default do fuzzer é `SEED=42`
+  (`fuzzer/utils/settings.py`), sobrescrito por `--seed N`; o seed resolvido vai no
+  JSON (`seed`). Use o **mesmo** `SEED` entre algoritmos para rodadas pareadas. Com
+  seed fixo, a cobertura/transações são reproduzíveis em contratos pequenos; em
+  contratos complexos ainda há variação residual porque o timeout de 100 ms do z3
+  pode retornar `unknown` conforme a carga da CPU. Como `--repetitions` reaproveita
+  os mesmos argumentos, todas as repetições partem do mesmo RNG: a variação entre
+  elas vem do `-t` (timeout de parede) e do timeout do z3. Para amostras
+  independentes de verdade, rode batches separados com `SEED` diferente. Para
+  rodadas estritamente comparáveis, use `-g` em vez de `-t`.

@@ -59,7 +59,8 @@ def invoke_fuzzer(base_path: str, task: Dict[str, Any]) -> Dict[str, Any]:
             check=True, 
             capture_output=True, 
             text=True,
-            timeout=21600  # 6 hours timeout
+            timeout=21600,  # 6 hours timeout
+            env={**os.environ, "PYTHONHASHSEED": "0"}
         )
         execution_time = time.time() - start_time
         

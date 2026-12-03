@@ -143,10 +143,12 @@ def run_task(index, base_path, source_file, contract_name, repetition, batch_id,
 
     name = "divfuzz-batch-" + uuid.uuid4().hex[:10]
     cmd = [
-        "docker", "compose", "run", "--rm", "--no-deps", "--name", name, "fuzzer",
+        "docker", "compose", "run", "--rm", "--no-deps", "--name", name,
+        "-e", "PYTHONHASHSEED=0", "fuzzer",
         "--source", os.path.join(base_path, source_file),
         "--contract", contract_name,
         "-r", str(result.relative_to(ROOT)),
+        "--seed", str(repetition),
         *extra_args,
     ]
 
