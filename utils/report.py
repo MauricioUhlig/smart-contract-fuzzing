@@ -60,6 +60,10 @@ def create_coverage_dataframe(json_data: List[Dict[str, Any]]) -> pd.DataFrame:
         
         if contract_name in file_data and 'generations' in file_data[contract_name]:
             generations = file_data[contract_name]['generations']
+            # Small/large split uses EVM instruction count (code_coverage.total).
+            instructions = (file_data[contract_name].get('code_coverage') or {}).get('total', -1)
+            if instructions < 0:
+                print(f"Warning: {filename} contract {contract_name} has no code_coverage.total; size uncategorized")
             # `time` is already cumulative since the run started; use it directly.
             previous_time = 0
             
@@ -76,6 +80,7 @@ def create_coverage_dataframe(json_data: List[Dict[str, Any]]) -> pd.DataFrame:
                     'unique_transactions': gen_data['unique_transactions'],
                     'code_coverage': gen_data['code_coverage'],
                     'branch_coverage': gen_data['branch_coverage'],
+                    'instructions': instructions,
                     'total_execution_time': file_data[contract_name].get('execution_time', 0),
                     'memory_consumption': file_data[contract_name].get('memory_consumption', 0),
                     'seed': file_data[contract_name].get('seed', 0),
@@ -282,19 +287,37 @@ def _plot_code_coverage_with_std(ax, smooth_df, algorithm_colors, max_time):
             #   framealpha=0.9,
               fontsize=14)
 
+def _classify_contracts_by_size(df, threshold=3632):
+    """
+    Classify each contract as small/large by EVM instruction count (code_coverage.total).
+
+    Per torres2021 the split is on instructions (<= 3,632), not transactions.
+    Returns contract -> category (None when the instruction count is unknown).
+    """
+    if 'instructions' not in df.columns:
+        raise ValueError("performance_data.csv has no 'instructions' column (old cut by transactions); "
+                         "regenerate it from the JSON runs with generate-report-csv.go")
+
+    contract_sizes = {}
+    for contract in df['contract'].unique():
+        contract_data = df[df['contract'] == contract]
+        max_instr = contract_data['instructions'].max()
+        if max_instr < 0:
+            print(f"Warning: contract {contract} has unknown instruction count; excluded from size plots")
+            contract_sizes[contract] = None
+        else:
+            contract_sizes[contract] = 'Contratos pequenos' if max_instr <= threshold else 'Contratos grandes'
+    return contract_sizes
+
+
 def _create_contract_size_plots_with_std(df, output_dir, algorithm_colors, max_time):
     """
     Create separate plots for small vs large contracts with STD.
     """
     if df.empty:
         return
-    
-    # Classify contracts as small or large based on final transaction count
-    contract_sizes = {}
-    for contract in df['contract'].unique():
-        contract_data = df[df['contract'] == contract]
-        max_tx = contract_data['total_transactions'].max()
-        contract_sizes[contract] = 'Contratos pequenos' if max_tx <= 3632 else 'Contratos grandes'
+
+    contract_sizes = _classify_contracts_by_size(df)
     
     fig, axes = plt.subplots(1, 2, figsize=(16, 6))
     
@@ -534,6 +557,10 @@ def create_conference_style_graphics_with_std(folder_path: str, output_dir: str 
 def create_graphics_from_cache(output_dir, max_time):
     df = pd.read_csv(os.path.join(output_dir, 'performance_data.csv'))
     smooth_df = pd.read_csv(os.path.join(output_dir, 'smooth_performance_with_std.csv'))
+
+    if 'instructions' not in df.columns:
+        raise ValueError("performance_data.csv has no 'instructions' column (old cut by transactions); "
+                         "regenerate it from the JSON runs with generate-report-csv.go")
 
     create_conference_style_plots_with_std(df, smooth_df, output_dir, max_time)
 

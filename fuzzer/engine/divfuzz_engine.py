@@ -13,6 +13,7 @@ from engine.fitness import fitness_function, compute_branch_coverage_fitness, co
 from functools import wraps
 
 from .components import Individual, Population
+from utils.variant_ops import resolve_variant, variant_flags
 
 def do_profile(filename, sortby='tottime'):
     '''
@@ -107,6 +108,11 @@ class DivFuzzEngine:
         self.data_dependency_weight = args.data_dependency_weight if hasattr(args, 'data_dependency_weight') else 1.0
         self.branch_weight = args.branch_weight if hasattr(args, 'branch_weight') else 1.0
         self.unique_branch_weight = args.unique_branch_weight if hasattr(args, 'unique_branch_weight') else 1.0
+
+        # Ablation variant (U/S/X toggled 1:1). None keeps the legacy behaviour,
+        # where the uniqueness term was always applied.
+        self.variant = resolve_variant(args)
+        self.use_unique = True if self.variant is None else variant_flags(self.variant)["unique"]
         
         # Archive of best diverse solutions
         self.archive = []
@@ -129,8 +135,12 @@ class DivFuzzEngine:
         self.logger.info(f"-> Data Dependency: {self.data_dependency_weight}")
         self.logger.info(f"-> Branch coverage: {self.branch_weight}")
         self.logger.info(f"-> Unique Branch coverage: {self.unique_branch_weight}")
+        self.logger.info(f"-> Variant: {self.variant} (uniqueness={self.use_unique})")
 
         self.env = env
+        # Persist the ablation metadata with the run results.
+        self.env.results["variant"] = self.variant
+        self.env.results["uniqueness"] = self.use_unique
 
         try: 
             execution_begin = time.time()
@@ -239,8 +249,12 @@ class DivFuzzEngine:
         branch_coverage = {}
         data_dependencie = {}
         
-        unique_contributions = self._calculate_divfuzz_unique_contribution(env)
-        
+        if self.use_unique:
+            unique_contributions = self._calculate_divfuzz_unique_contribution(env)
+        else:
+            # Variant without U: the (f_mu + 1) factor collapses to 1.
+            unique_contributions = {ind.hash: 0.0 for ind in self.population.individuals}
+
         for individual in self.population.individuals:
             branch_coverage[individual.hash] = compute_branch_coverage_fitness(env.individual_branches[individual.hash], env.code_coverage)
             data_dependencie[individual.hash] = compute_data_dependency_fitness(individual, env.data_dependencies)

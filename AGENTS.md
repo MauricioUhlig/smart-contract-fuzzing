@@ -59,10 +59,12 @@ utils/                   # orchestration + reporting (NOT part of the fuzzer pac
   report.sh              # one-shot: go run generate-report-csv.go && python3 plot.py
   vulnerability_report*.py
 examples/                # sample contracts/projects (RemiCoin, TokenSale, SWC, Harvey, ILF, ...)
-dataset/curated/         # curated vulnerable contracts grouped by vulnerability class
+dataset/pilot/           # local pilot/test subset (136 files); NOT the official P1/P2 dataset
 results/                 # fuzzing output JSONs, split by algorithm: results/<algo>/<file>.json
 conference_results_*/    # generated report artifacts (CSVs, PNGs)
-online-datasets/         # downloaded datasets (gitignored)
+online-datasets/         # downloaded datasets (gitignored; pinned via datasets.lock.json)
+datasets.lock.json       # pinned external dataset commits (SmartBugs Curated)
+fetch-datasets           # host wrapper: fetch/check/update pinned datasets
 Dockerfile               # python:3.8-bullseye (linux/amd64) + pip deps + solc v0.4.26 in ~/.solcx
 docker-compose.yml       # service `fuzzer`, repo mounted at /app
 .dockerignore            # keeps results/, online-datasets, .git out of the build context
@@ -74,6 +76,37 @@ batch                    # docker wrapper: utils/batch_invoker.py (sequential ba
 batch-parallel           # docker wrapper: utils/parallel_batch_runner.py (threaded batch)
 batch-containers         # host-side: utils/container_batch_runner.py (1 container per contract)
 ```
+
+## External datasets (pinned)
+
+The official P1/P2 dataset is **SmartBugs Curated**. It is not versioned here (it lives
+under the gitignored `online-datasets/`); its commit is pinned in `datasets.lock.json` so a
+re-download is reproducible:
+
+- URL: `https://github.com/smartbugs/smartbugs-curated`
+- Pinned commit: `230e649123477eff332742a59a1c7cc6dc286cab` (2024-06-16, Apache-2.0)
+- Location: `online-datasets/smartbugs-curated/dataset/` (143 `.sol`, 10 categories)
+- Annotations (ground truth): `online-datasets/smartbugs-curated/vulnerabilities.json`
+  (143 files, 207 vulnerability entries, 222 marked lines)
+- Per-file solc: `online-datasets/smartbugs-curated/versions.csv` (142 files compiled with
+  0.4.x; 1 with 0.5.0 — `reentrancy/reentrancy_insecure.sol`, pragma `^0.5.0`, which
+  `--solc v0.4.26` cannot compile; handle it as an explicit exception)
+
+Fetch/verify on the host (needs `git` + `python3`, **outside** Docker):
+
+```sh
+./fetch-datasets            # clone/checkout pinned commit + regenerate utils/result-smartbugs-curated.json
+./fetch-datasets --check    # verify only
+./fetch-datasets --update   # bump the pin to main; asks for confirmation ('yes'), never follows main implicitly
+```
+
+P1/P2 use `--entrypoints`: `utils/result-smartbugs-curated.json` is generated from the
+pinned tree and currently has **143 files / 202 contract tasks**, with base path
+`online-datasets/smartbugs-curated/dataset/`.
+
+`dataset/pilot/` (136 files / 177 entrypoint tasks) is only the local pilot/test subset —
+do not use it for P1/P2. Its entries still require `@vulnerable_at_lines` to be handled
+case by case (95/136 annotated).
 
 ## Installation
 
@@ -164,7 +197,7 @@ DivFuzz, batch runners, and reports.
    ```sh
    ./parse examples --json --output utils/result-small.json
    ./batch utils/result-small.json --algorithm divfuzz --solc v0.4.26 --evm byzantium -g 20
-   ./batch-parallel --processes 4 utils/result.json dataset/curated/ \
+   ./batch-parallel --processes 4 utils/result.json dataset/pilot/ \
        --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
    ```
    `batch_invoker.py` hardcodes the `examples/` prefix on config paths; `parallel_batch_runner.py`
@@ -185,8 +218,14 @@ DivFuzz, batch runners, and reports.
    `.log` per task (logs are gitignored via `*.log`). This is the way to collect samples for
    mean/std in the paper. Example:
    ```sh
+   # local pilot subset
    FUZZ_CPUS=1 FUZZ_MEM=256m ./batch-containers --processes 4 --repetitions 10 \
-       utils/result.json dataset/curated/ \
+       utils/result.json dataset/pilot/ \
+       --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
+
+   # official P1/P2 (pinned SmartBugs Curated, --entrypoints; run ./fetch-datasets first)
+   FUZZ_CPUS=1 FUZZ_MEM=256m ./batch-containers --processes 4 --repetitions 5 \
+       utils/result-smartbugs-curated.json online-datasets/smartbugs-curated/dataset/ \
        --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
    ```
 

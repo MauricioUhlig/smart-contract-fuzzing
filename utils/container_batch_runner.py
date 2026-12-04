@@ -48,6 +48,7 @@ class BatchState:
                     "file": src,
                     "contract": name,
                     "rep": rep,
+                    "seed": rep + 1,
                     "status": "pending",
                     "container": None,
                     "result": None,
@@ -134,10 +135,26 @@ def _parse_mem(value):
         return None
 
 
+def _strip_seed(args):
+    """Remove any --seed from extra_args so the per-repetition seed wins."""
+    out, i = [], 0
+    while i < len(args):
+        if args[i] == "--seed":
+            i += 2
+            continue
+        if args[i].startswith("--seed="):
+            i += 1
+            continue
+        out.append(args[i])
+        i += 1
+    return out
+
+
 def run_task(index, base_path, source_file, contract_name, repetition, batch_id, extra_args, timeout, state):
     algorithm = get_algorithm(extra_args)
+    seed = repetition + 1  # Fixed seed list 1..N, one per repetition.
     stem = source_file.replace("/", "-").replace(".sol", "")
-    result = ROOT / "results" / algorithm / f"{stem}-{contract_name}-{batch_id}-run{repetition:02d}.json"
+    result = ROOT / "results" / algorithm / f"{stem}-{contract_name}-{batch_id}-run{seed:02d}.json"
     result.parent.mkdir(parents=True, exist_ok=True)
     log_path = result.with_suffix(".log")
 
@@ -148,8 +165,8 @@ def run_task(index, base_path, source_file, contract_name, repetition, batch_id,
         "--source", os.path.join(base_path, source_file),
         "--contract", contract_name,
         "-r", str(result.relative_to(ROOT)),
-        "--seed", str(repetition),
-        *extra_args,
+        *_strip_seed(extra_args),
+        "--seed", str(seed),
     ]
 
     start = time.time()
@@ -168,6 +185,7 @@ def run_task(index, base_path, source_file, contract_name, repetition, batch_id,
         "source_file": source_file,
         "contract": contract_name,
         "repetition": repetition,
+        "seed": seed,
         "success": ok,
         "error": error,
         "seconds": time.time() - start,
@@ -226,6 +244,7 @@ def main():
             "cpus": per_run_cpus,
             "mem": per_run_mem,
             "repetitions": args.repetitions,
+            "seeds": list(range(1, args.repetitions + 1)),
             "total_tasks": len(tasks),
         },
         tasks,
@@ -240,8 +259,8 @@ def main():
         for future in concurrent.futures.as_completed(futures):
             r = future.result()
             status = "ok" if r["success"] else "FAILED"
-            print(f"[{status}] {r['source_file']} -> {r['contract']} run{r['repetition']:02d} "
-                  f"({r['seconds']:.1f}s) {r['error'] or ''}".rstrip())
+            print(f"[{status}] {r['source_file']} -> {r['contract']} run{r['seed']:02d} "
+                  f"seed={r['seed']} ({r['seconds']:.1f}s) {r['error'] or ''}".rstrip())
             failures += 0 if r["success"] else 1
 
     print(f"\nSummary: {len(tasks) - failures}/{len(tasks)} succeeded")

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Fetch/check the external datasets pinned in datasets.lock.json.
+# Host-side (needs git + python3), not inside the fuzzer container.
+#   ./fetch-datasets              # clone/checkout pinned commit + regenerate P1/P2 config
+#   ./fetch-datasets --check      # verify only
+#   ./fetch-datasets --update     # bump the lock to remote main (asks for confirmation)
+set -euo pipefail
+cd "$(dirname "$0")"
+exec python3 utils/fetch_datasets.py "$@"

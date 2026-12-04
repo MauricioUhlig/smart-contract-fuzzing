@@ -40,6 +40,25 @@ wait
 
 `./fuzz` is the wrapper without a default algorithm (pass `--algorithm` yourself).
 
+## Datasets (pinned)
+
+The paper's official dataset is **SmartBugs Curated**. It is not versioned here; the commit
+is pinned in `datasets.lock.json` and the tree is fetched into the gitignored
+`online-datasets/`:
+
+- URL: `https://github.com/smartbugs/smartbugs-curated`
+- Pinned commit: `230e649123477eff332742a59a1c7cc6dc286cab` (2024-06-16, Apache-2.0)
+
+```shell
+./fetch-datasets            # clone/checkout pinned commit + regenerate utils/result-smartbugs-curated.json
+./fetch-datasets --check    # verify only
+./fetch-datasets --update   # bump the pin to main (asks for confirmation)
+```
+
+P1/P2 use `--entrypoints`: `utils/result-smartbugs-curated.json` has 143 files / 202 contract
+tasks, with base path `online-datasets/smartbugs-curated/dataset/`. `dataset/pilot/` is only
+the local pilot/test subset.
+
 ## Reproducibility (seed)
 
 Both algorithms share one global Python RNG, seeded once per run. The default is
@@ -70,6 +89,9 @@ offloaded to it instead of the local Docker VM. Its SSH key is already configure
 rsync -az --exclude results --exclude online-datasets --exclude .git \
     ./ homelab:smart-contract-fuzzing/
 
+# online-datasets is not rsynced: fetch the pinned dataset on the server
+ssh homelab 'cd smart-contract-fuzzing && ./fetch-datasets'
+
 # build the image once on the server
 ssh homelab 'cd smart-contract-fuzzing && docker compose build'
 
@@ -90,7 +112,7 @@ With `-r <folder>` every execution writes its own
 
 ```shell
 FUZZ_CPUS=1 FUZZ_MEM=256m ./batch-containers --processes 4 --repetitions 10 \
-    utils/result.json dataset/curated/ \
+    utils/result.json dataset/pilot/ \
     --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
 ```
 Each run needs ~1 core and <200 MB; 4 processes run in parallel. Full isonomy

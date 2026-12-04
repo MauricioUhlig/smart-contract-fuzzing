@@ -1,7 +1,7 @@
 # Playbook: experimento DivFuzz vs Confuzzius (N repetições por contrato)
 
 Roteiro reproduzível, derivado do trace de execução em
-`dataset/curated/unsafe_delegatecall` (3 contratos × 3 repetições × 2 algoritmos).
+`dataset/pilot/unsafe_delegatecall` (3 contratos × 3 repetições × 2 algoritmos).
 Usa **`./batch-containers`** (um container isolado por execução, com os limites
 `FUZZ_CPUS`/`FUZZ_MEM`) — sem `xargs`/lista de tarefas manual — e grava cada
 execução em um arquivo próprio, para o relatório calcular média/desvio entre as
@@ -12,11 +12,10 @@ rodadas. Um dashboard web opcional acompanha progresso, falhas e recursos ao viv
 Ajuste estas variáveis; o resto do playbook usa elas.
 
 ```sh
-FOLDER=dataset/curated/unsafe_delegatecall   # pasta com os .sol (relativa ao repo)
+FOLDER=dataset/pilot/unsafe_delegatecall   # pasta com os .sol (relativa ao repo)
 EXPERIMENT=unsafe_delegatecall               # nome do experimento (config/relatório)
-REPS=3                                        # execuções por contrato
+REPS=3                                        # execuções por contrato (sementes 1..REPS)
 TIMEOUT=60                                    # -t do fuzzer (segundos)
-SEED=42                                       # seed fixo (default do fuzzer: 42)
 SOLC=v0.4.26
 EVM=byzantium
 
@@ -69,6 +68,33 @@ Quantas execuções por algoritmo (`contratos × REPS`):
 python3 -c "import json;d=json.load(open('utils/result-$EXPERIMENT.json'));print(sum(len(e['contracts']) for e in d)*$REPS,'runs por algoritmo')"
 ```
 
+## 2b. Dataset oficial (P1/P2)
+
+Os experimentos oficiais usam o **SmartBugs Curated** fixado em `datasets.lock.json`,
+não o `dataset/pilot/` (que é só o subconjunto local de teste). Baixe/valide no host:
+
+```sh
+./fetch-datasets          # checkout do commit fixado + gera utils/result-smartbugs-curated.json
+./fetch-datasets --check  # só valida (não escreve)
+```
+
+O config gerado usa `--entrypoints` e, no commit fixado, tem **143 arquivos /
+202 tarefas-contrato**. O `base_path` é `online-datasets/smartbugs-curated/dataset/`.
+
+Atenção: o `versions.csv` recomenda 0.4.x para 142 arquivos e **0.5.0** para
+`reentrancy/reentrancy_insecure.sol` (pragma `^0.5.0`); com `--solc v0.4.26`
+esse arquivo não compila — exclua-o do batch ou use 0.5.0 nele.
+
+```sh
+FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM ./batch-containers \
+  utils/result-smartbugs-curated.json online-datasets/smartbugs-curated/dataset/ \
+  --processes $PROCESSES --repetitions $REPS \
+  --algorithm divfuzz --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" ...
+```
+
+As seções 3–6 abaixo usam o piloto; para o P1/P2 troque o config e o `base_path`
+conforme acima.
+
 ## 3. (Opcional) limpar resultados e subir o dashboard
 
 `batch-containers` grava em `results/<algorithm>` (fixo). Para um experimento
@@ -98,10 +124,16 @@ isso use o relatório da seção 7.
 FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM ./batch-containers \
   "utils/result-$EXPERIMENT.json" "$FOLDER" \
   --processes $PROCESSES --repetitions $REPS \
-  --algorithm divfuzz --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" --seed "$SEED" \
+  --algorithm divfuzz --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" \
   --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
-  --data-dependency-weight 0.6 --branch-weight 1 --unique-branch-weight 2.0 --diversity 1
+  --data-dependency-weight 0.6 --branch-weight 1 --unique-branch-weight 2.0 --variant full
 ```
+
+A semente **não** é passada aqui: `--repetitions N` gera uma lista fixa
+`sementes = 1..N`, uma por repetição (prevalecendo sobre qualquer `--seed` em
+`extra_args`). As saídas são `...-run01.json`, `...-run02.json`, …, e cada
+`seed` efetivo vai no JSON e no state do batch (`seeds: [1..N]`). `--seed` só
+faz sentido em execuções isoladas de `fuzzer/main.py`.
 
 ## 5. Rodar Confuzzius (N repetições por contrato)
 
@@ -112,10 +144,34 @@ Confuzzius usa `--data-dependency 1` (config "Confuzzius - Original"); os pesos
 FUZZ_CPUS=$FUZZ_CPUS FUZZ_MEM=$FUZZ_MEM ./batch-containers \
   "utils/result-$EXPERIMENT.json" "$FOLDER" \
   --processes $PROCESSES --repetitions $REPS \
-  --algorithm confuzzius --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" --seed "$SEED" \
+  --algorithm confuzzius --solc "$SOLC" --evm "$EVM" -t "$TIMEOUT" \
   --population-size 100 --probability-crossover 0.9 --probability-mutation 0.20 \
   --data-dependency 1
 ```
+
+## 5b. Ablação do DivFuzz (P2) — variantes 1:1
+
+U = unicidade (`f_μ`), S = seleção por `D_ph`, X = cruzamento por
+intercalação. A mutação adicionar/remover (`DiversityMutation`) é **constante**
+em todas as variantes; não faz parte da ablação. `--algorithm confuzzius` é a
+referência externa (sem `--variant`). Exemplos:
+
+```sh
+# full = U + S + X
+./batch-containers ... --algorithm divfuzz --variant full ...
+# u = somente unicidade (seleção/cruzamento no baseline)
+./batch-containers ... --algorithm divfuzz --variant u ...
+# x = somente cruzamento por intercalação
+./batch-containers ... --algorithm divfuzz --variant x ...
+# s = somente seleção por D_ph
+./batch-containers ... --algorithm divfuzz --variant s ...
+# base = nenhum de U/S/X (mesma mutação das variantes)
+./batch-containers ... --algorithm divfuzz --variant base ...
+```
+
+Cada JSON grava `variant` e `uniqueness`; o bloco `selection_diversity` só
+aparece nas variantes com S (`full`, `s`). `--diversity 1` continua válido como
+alias de `--variant full`.
 
 `batch-containers` sai com código ≠ 0 se alguma execução falhar. Se juntar os dois
 algoritmos num único script, use `;` (ou trate o exit code) em vez de `&&`, senão
@@ -123,8 +179,8 @@ uma falha impede o segundo algoritmo de rodar.
 
 ## 6. Verificar as saídas
 
-Cada execução grava um JSON próprio (`<source>-<contract>-<batch_id>-runNN.json`) e
-um `.log` ao lado:
+Cada execução grava um JSON próprio (`<source>-<contract>-<batch_id>-runNN.json`,
+onde `NN` é a semente 01..N) e um `.log` ao lado:
 
 ```sh
 echo "divfuzz:   $(ls -1 results/divfuzz/*.json 2>/dev/null | wc -l)"
@@ -155,6 +211,8 @@ O gerador trata **cada arquivo como uma execução independente**.
 OUT=conference_results_$EXPERIMENT
 
 # 7.1 agregação -> CSV com mean/std/min/max por tempo
+# O corte pequeno/grande usa instruções EVM (code_coverage.total), não
+# transações: -threshold default 3632 (torres2021).
 go run utils/generate-report-csv.go \
   -folder=results -output="$OUT" \
   -interval=5 -maxtime=$TIMEOUT
@@ -188,6 +246,12 @@ EOF
 
 ## Notas e armadilhas
 
+- **Corte por instruções (N4)**: o corte pequeno/grande passou de
+  `total_transactions` para `code_coverage.total` (instruções EVM; 3.632,
+  `torres2021`). Os números **119 / 7** e **120 / 8** citados em versões anteriores
+  vieram da árvore antiga de `results/` (corpus anterior) e **não valem mais**;
+  devem ser regenerados após o P1 no corpus oficial (142 arquivos / 201
+  tarefas-contrato, após excluir o contrato que exige solc 0.5.0).
 - **Pasta de saída fixa**: `batch-containers` grava em `results/<algorithm>`. Para
   isolar um experimento, use um checkout/worktree dedicado ou limpe
   `results/divfuzz`/`results/confuzzius` antes (afeta todos os experimentos
@@ -210,13 +274,13 @@ EOF
   nome de contrato). Para separar, renomeie o contrato ou ajuste o agrupamento.
 - **Estado do dashboard**: `results/_dashboard/*.state` (ignorado pelo git via
   `results/_*`) e **não** é lido pelo gerador de relatório (que só varre `.json`).
-- **Reprodutibilidade / seed**: o default do fuzzer é `SEED=42`
-  (`fuzzer/utils/settings.py`), sobrescrito por `--seed N`; o seed resolvido vai no
-  JSON (`seed`). Use o **mesmo** `SEED` entre algoritmos para rodadas pareadas. Com
-  seed fixo, a cobertura/transações são reproduzíveis em contratos pequenos; em
-  contratos complexos ainda há variação residual porque o timeout de 100 ms do z3
-  pode retornar `unknown` conforme a carga da CPU. Como `--repetitions` reaproveita
-  os mesmos argumentos, todas as repetições partem do mesmo RNG: a variação entre
-  elas vem do `-t` (timeout de parede) e do timeout do z3. Para amostras
-  independentes de verdade, rode batches separados com `SEED` diferente. Para
-  rodadas estritamente comparáveis, use `-g` em vez de `-t`.
+- **Reprodutibilidade / seed**: no batch (`batch-containers`), a semente vem da
+  repetição: `--repetitions N` usa a lista fixa `1..N` (uma por repetição) e
+  **ignora** qualquer `--seed` passado em `extra_args`. Em execuções isoladas de
+  `fuzzer/main.py`, o default é `SEED=42` (`fuzzer/utils/settings.py`),
+  sobrescrito por `--seed N`; o seed resolvido vai no JSON (`seed`). DivFuzz e
+  Confuzzius usam a mesma lista `1..N`, permitindo rodadas pareadas por semente.
+  Com seed fixo, a cobertura/transações são reproduzíveis em contratos pequenos;
+  em contratos complexos ainda há variação porque o timeout de 100 ms do z3 pode
+  retornar `unknown` conforme a carga da CPU. Para rodadas estritamente
+  comparáveis use `-g` em vez de `-t`.

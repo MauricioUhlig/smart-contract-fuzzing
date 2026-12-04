@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Parallel batch: N fuzzer subprocesses share this one container's CPU/memory budget.
-#   ./batch-parallel utils/result.json dataset/curated/ --processes 4 \
+#   ./batch-parallel utils/result.json dataset/pilot/ --processes 4 \
 #       --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
 set -euo pipefail
 cd "$(dirname "$0")"

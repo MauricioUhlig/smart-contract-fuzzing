@@ -22,9 +22,17 @@ type Generation struct {
 	BranchCoverage     float64 `json:"branch_coverage"`
 }
 
+// Coverage is the final coverage summary emitted per contract (code coverage total = EVM instructions).
+type Coverage struct {
+	Percentage float64 `json:"percentage"`
+	Covered    int     `json:"covered"`
+	Total      int     `json:"total"`
+}
+
 // ContractData holds the data for a single contract inside a JSON file.
 type ContractData struct {
 	Generations        []Generation        `json:"generations"`
+	CodeCoverage       *Coverage           `json:"code_coverage,omitempty"`
 	SelectionDiversity *SelectionDiversity `json:"selection_diversity,omitempty"`
 	ExecutionTime      float64             `json:"execution_time,omitempty"`
 	MemoryConsumption  float64             `json:"memory_consumption,omitempty"`
@@ -77,6 +85,7 @@ type Record struct {
 	Seed               float64
 	Tag                string
 	Algorithm          string
+	TotalInstructions  int
 }
 
 // SmoothRecord includes a category field to distinguish global, small, and large.
@@ -98,7 +107,7 @@ func main() {
 	outputDir := flag.String("output", "conference_results_with_std", "Directory to write output files")
 	timeInterval := flag.Float64("interval", 2.0, "Time interval for smoothing (seconds)")
 	maxTime := flag.Float64("maxtime", 600.0, "Maximum time to consider (seconds)")
-	threshold := flag.Int("threshold", 3632, "Transaction count threshold to separate small/large contracts")
+	threshold := flag.Int("threshold", 3632, "Instruction count threshold to separate small/large contracts")
 	flag.Parse()
 
 	// Ensure output directory exists
@@ -190,6 +199,14 @@ func parseJSONFile(filePath, rootFolder string) ([]Record, []DiversityRecord, er
 			algorithm = "unknown"
 		}
 
+		// The small/large split is by EVM instructions, not transaction count.
+		totalInstructions := -1
+		if contractData.CodeCoverage != nil {
+			totalInstructions = contractData.CodeCoverage.Total
+		} else {
+			fmt.Fprintf(os.Stderr, "Warning: %s contract %s has no code_coverage.total; size will be uncategorized\n", filename, contractName)
+		}
+
 		// `generations[].time` is already cumulative since the run started, so use it
 		// directly (don't accumulate again). GenerationTime is the per-generation delta.
 		previousTime := 0.0
@@ -211,6 +228,7 @@ func parseJSONFile(filePath, rootFolder string) ([]Record, []DiversityRecord, er
 				Seed:               contractData.Seed,
 				Tag:                contractData.Tag,
 				Algorithm:          algorithm,
+				TotalInstructions:  totalInstructions,
 			})
 			previousTime = gen.Time
 		}
@@ -273,21 +291,30 @@ func computeSmoothedData(records []Record, interval, maxTime float64, threshold 
 		byAlgo[r.Algorithm][k] = append(byAlgo[r.Algorithm][k], r)
 	}
 
-	// Classify contract size per algorithm using the max transactions over all its runs.
-	contractSize := make(map[string]map[string]bool) // algorithm -> contract -> true=large, false=small
+	// Classify contract size per algorithm by EVM instruction count (code_coverage.total),
+	// using the max over all its runs. 1=large, 0=small, -1=unknown (old JSON).
+	contractSize := make(map[string]map[string]int) // algorithm -> contract -> classification
 	for algo, runs := range byAlgo {
-		contractSize[algo] = make(map[string]bool)
+		contractSize[algo] = make(map[string]int)
 		for k, recs := range runs {
-			maxTx := 0
+			maxInstr := -1
 			for _, r := range recs {
-				if r.TotalTransactions > maxTx {
-					maxTx = r.TotalTransactions
+				if r.TotalInstructions > maxInstr {
+					maxInstr = r.TotalInstructions
 				}
 			}
-			if maxTx > threshold {
-				contractSize[algo][k.contract] = true
-			} else if _, ok := contractSize[algo][k.contract]; !ok {
-				contractSize[algo][k.contract] = false
+			cur, ok := contractSize[algo][k.contract]
+			if !ok {
+				cur = -1
+				contractSize[algo][k.contract] = -1
+			}
+			if maxInstr < 0 {
+				continue
+			}
+			if maxInstr > threshold {
+				contractSize[algo][k.contract] = 1
+			} else if cur == -1 {
+				contractSize[algo][k.contract] = 0
 			}
 		}
 	}
@@ -348,9 +375,10 @@ func computeSmoothedData(records []Record, interval, maxTime float64, threshold 
 					if idx > 0 {
 						val := step[idx-1].value
 						globalVals = append(globalVals, val)
-						if contractSize[algo][k.contract] {
+						switch contractSize[algo][k.contract] {
+						case 1:
 							largeVals = append(largeVals, val)
-						} else {
+						case 0:
 							smallVals = append(smallVals, val)
 						}
 					}

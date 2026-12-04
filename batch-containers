@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One isolated container per contract, N at a time, each with the compose cpus/mem_limit.
 # Runs on the host (drives docker). Budget per run comes from FUZZ_CPUS / FUZZ_MEM.
-#   ./batch-containers --processes 4 utils/result.json dataset/curated/ \
+#   ./batch-containers --processes 4 utils/result.json dataset/pilot/ \
 #       --algorithm divfuzz --solc v0.4.26 --evm byzantium -t 600
 set -euo pipefail
 cd "$(dirname "$0")"

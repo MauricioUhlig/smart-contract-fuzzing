@@ -1,0 +1,25 @@
+{
+  "smartbugs-curated": {
+    "url": "https://github.com/smartbugs/smartbugs-curated.git",
+    "commit": "230e649123477eff332742a59a1c7cc6dc286cab",
+    "commit_date": "2024-06-16",
+    "license": "Apache-2.0",
+    "dest": "online-datasets/smartbugs-curated",
+    "dataset_dir": "dataset",
+    "expected_sol": 143,
+    "annotation_manifest": "vulnerabilities.json",
+    "versions_manifest": "versions.csv",
+    "categories": {
+      "access_control": 18,
+      "arithmetic": 15,
+      "bad_randomness": 8,
+      "denial_of_service": 6,
+      "front_running": 4,
+      "other": 3,
+      "reentrancy": 31,
+      "short_addresses": 1,
+      "time_manipulation": 5,
+      "unchecked_low_level_calls": 52
+    }
+  }
+}

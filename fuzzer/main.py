@@ -30,6 +30,7 @@ from engine.operators import DiversityCrossover
 from engine.operators import Mutation
 from engine.operators import DiversityMutation
 from engine.fitness import fitness_function
+from utils.variant_ops import resolve_variant, build_variant_operators
 
 from utils import settings
 from utils.source_map import SourceMap
@@ -152,10 +153,9 @@ class Fuzzer:
                                 size=settings.POPULATION_SIZE if settings.POPULATION_SIZE else size).init()
         
         # Create genetic operators
-        if self.args.diversity:
-            selection = DiversityLinearRankingSelection(env=self.env)
-            crossover = DiversityCrossover(pc=settings.PROBABILITY_CROSSOVER)
-            mutation = DiversityMutation(pm=settings.PROBABILITY_MUTATION)
+        variant = resolve_variant(self.args) if self.args.algorithm == 'divfuzz' else None
+        if variant is not None:
+            selection, crossover, mutation, _ = build_variant_operators(variant, self.env)
         elif self.args.data_dependency:
             selection = DataDependencyLinearRankingSelection(env=self.env)
             crossover = DataDependencyCrossover(pc=settings.PROBABILITY_CROSSOVER, env=self.env)
@@ -346,8 +346,13 @@ def launch_argument_parser():
                         help="Disable/Enable data dependency analysis: 0 - Disable, 1 - Enable (default: 0)", action="store",
                         dest="data_dependency", type=int)
     parser.add_argument("--diversity",
-                        help="Disable/Enable diversity analysis: 0 - Disable, 1 - Enable (default: 0)", action="store",
+                        help="Disable/Enable diversity analysis: 0 - Disable, 1 - Enable (default: 0). Alias of --variant full.", action="store",
                         dest="diversity", type=int)
+    parser.add_argument("--variant",
+                        help="Ablation variant for --algorithm divfuzz: full (U+S+X), u (unicity only), "
+                             "x (crossover only), s (selection only), base (none; same mutation). Default: legacy --diversity behaviour.",
+                        action="store", dest="variant", type=str,
+                        choices=['full', 'u', 'x', 's', 'base'])
     parser.add_argument("--constraint-solving",
                         help="Disable/Enable constraint solving: 0 - Disable, 1 - Enable (default: 1)", action="store",
                         dest="constraint_solving", type=int)
@@ -366,6 +371,8 @@ def launch_argument_parser():
     if not args.contract:
         args.contract = ""
 
+    if args.variant and args.algorithm != "divfuzz":
+        parser.error("--variant is only valid with --algorithm divfuzz.")
     if args.source and args.contract.startswith("0x"):
         parser.error("--source requires --contract to be a name, not an address.")
     if args.source and args.blockchain_state and args.blockchain_state.isnumeric():
