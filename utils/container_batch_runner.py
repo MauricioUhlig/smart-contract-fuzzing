@@ -48,7 +48,7 @@ class BatchState:
                     "file": src,
                     "contract": name,
                     "rep": rep,
-                    "seed": rep + 1,
+                    "seed": seed,
                     "status": "pending",
                     "container": None,
                     "result": None,
@@ -58,7 +58,7 @@ class BatchState:
                     "seconds": None,
                     "error": None,
                 }
-                for i, (src, name, rep) in enumerate(tasks)
+                for i, (src, name, rep, seed) in enumerate(tasks)
             ],
         }
         self._flush()
@@ -150,11 +150,11 @@ def _strip_seed(args):
     return out
 
 
-def run_task(index, base_path, source_file, contract_name, repetition, batch_id, extra_args, timeout, state):
+def run_task(index, base_path, source_file, contract_name, repetition, seed, batch_id,
+             extra_args, timeout, state, results_root):
     algorithm = get_algorithm(extra_args)
-    seed = repetition + 1  # Fixed seed list 1..N, one per repetition.
     stem = source_file.replace("/", "-").replace(".sol", "")
-    result = ROOT / "results" / algorithm / f"{stem}-{contract_name}-{batch_id}-run{seed:02d}.json"
+    result = ROOT / results_root / algorithm / f"{stem}-{contract_name}-{batch_id}-run{seed:02d}.json"
     result.parent.mkdir(parents=True, exist_ok=True)
     log_path = result.with_suffix(".log")
 
@@ -199,13 +199,28 @@ def main():
     parser.add_argument("base_path", help="Prefix for the config's relative source paths")
     parser.add_argument("--processes", "-p", type=int, help="Max concurrent containers (default: VM CPUs / FUZZ_CPUS)")
     parser.add_argument("--repetitions", "-R", type=int, default=1, help="Runs per contract, isolated in distinct files (default: 1)")
+    parser.add_argument("--seeds", help="Comma-separated seed list; overrides --repetitions (e.g. 1,2,3)")
+    parser.add_argument("--results-root", default="results", help="Result root relative to the repo (default: results)")
     parser.add_argument("--timeout", type=int, default=21600, help="Wall-clock timeout per task in seconds (default: 21600)")
     args, extra_args = parser.parse_known_args()
 
+    results_root = Path(args.results_root)
+    if results_root.is_absolute():
+        parser.error("--results-root must be relative to the repo root")
+    if args.seeds:
+        try:
+            seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
+        except ValueError:
+            parser.error("--seeds must be a comma-separated list of integers")
+        if not seeds:
+            parser.error("--seeds is empty")
+    else:
+        seeds = list(range(1, args.repetitions + 1))
+
     config = load_config(args.json_file)
-    tasks = [(src, name, rep)
+    tasks = [(src, name, rep, seed)
              for src, name in collect_tasks(config)
-             for rep in range(args.repetitions)]
+             for rep, seed in enumerate(seeds)]
     if not tasks:
         print("No valid tasks found in configuration")
         sys.exit(1)
@@ -227,8 +242,9 @@ def main():
         print(warmup.stderr)
         sys.exit(1)
 
-    print(f"{len(tasks)} tasks | {workers} at a time | {args.repetitions} run(s)/contract | "
-          f"per-run cpus={per_run_cpus} mem={per_run_mem} (VM cpus={vm_cpus or '?'})")
+    print(f"{len(tasks)} tasks | {workers} at a time | {len(seeds)} seed(s)/contract | "
+          f"per-run cpus={per_run_cpus} mem={per_run_mem} (VM cpus={vm_cpus or '?'}) | "
+          f"seeds={seeds} | results={results_root}")
     vm_mem = _docker_info("{{.MemTotal}}")
     wanted_mem = _parse_mem(per_run_mem)
     if vm_mem and wanted_mem and workers * wanted_mem > int(vm_mem):
@@ -243,8 +259,8 @@ def main():
             "workers": workers,
             "cpus": per_run_cpus,
             "mem": per_run_mem,
-            "repetitions": args.repetitions,
-            "seeds": list(range(1, args.repetitions + 1)),
+            "repetitions": len(seeds),
+            "seeds": seeds,
             "total_tasks": len(tasks),
         },
         tasks,
@@ -253,8 +269,9 @@ def main():
     failures = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(run_task, i, args.base_path, src, name, rep, batch_id, extra_args, args.timeout, state): (src, name)
-            for i, (src, name, rep) in enumerate(tasks)
+            pool.submit(run_task, i, args.base_path, src, name, rep, seed, batch_id,
+                        extra_args, args.timeout, state, results_root): (src, name)
+            for i, (src, name, rep, seed) in enumerate(tasks)
         }
         for future in concurrent.futures.as_completed(futures):
             r = future.result()

@@ -172,6 +172,6 @@ class DiversityLinearRankingSelection(Selection):
         account_diff = len(features1['accounts'] ^ features2['accounts'])
         
         # Combine distances (normalized by max length)
-        distance = (len_diff + function_diff + account_diff) / (max_len * 3)
+        distance = (len_diff + function_diff + account_diff) / (max_len * 4)
         
         return distance
