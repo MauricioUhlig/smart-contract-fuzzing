@@ -1,0 +1,42 @@
+[
+  {
+    "file": "reentrancy/spank_chain_payment.sol",
+    "contracts": [
+      {
+        "name": "LedgerChannel"
+      }
+    ]
+  },
+  {
+    "file": "unchecked_low_level_calls/0x19cf8481ea15427a98ba3cdd6d9e14690011ab10.sol",
+    "contracts": [
+      {
+        "name": "daoPOLSKAtokens"
+      }
+    ]
+  },
+  {
+    "file": "access_control/parity_wallet_bug_2.sol",
+    "contracts": [
+      {
+        "name": "WalletLibrary"
+      }
+    ]
+  },
+  {
+    "file": "unchecked_low_level_calls/0xe09b1ab8111c2729a76f16de96bc86a7af837928.sol",
+    "contracts": [
+      {
+        "name": "FiftyFlip"
+      }
+    ]
+  },
+  {
+    "file": "unchecked_low_level_calls/0xd2018bfaa266a9ec0a1a84b061640faa009def76.sol",
+    "contracts": [
+      {
+        "name": "Pie"
+      }
+    ]
+  }
+]

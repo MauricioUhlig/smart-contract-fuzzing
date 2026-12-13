@@ -12,6 +12,119 @@ for covering branches the rest of the population misses.
 This is a research artifact (paper codebase). Expect long-running fuzzing jobs, JSON result
 artifacts, and report/plot generation scripts rather than a packaged library.
 
+> **Binding spec:** the authoritative definition of DivFuzz — fitness formula, shared
+> parameters, mechanisms and ablation variants — is in
+> [DivFuzz — definition, mechanisms and variants](#divfuzz--definition-mechanisms-and-variants-authoritative).
+> Anything that departs from it must be questioned and needs explicit approval first.
+
+**Documentation / source of truth.** Human-facing documentation — meeting notes, experiment
+records, results/reports, chats and archived evidence — lives in the Obsidian vault
+**`../docs/divfuzz`** (vault name `divfuzz`). Treat that vault as a **co-source of truth**
+alongside this file: for narrative, experiments, results and project structure it is
+authoritative. This repository keeps only the code and operational docs (`README.md`,
+`AGENTS.md`); do not duplicate the narrative here. The vault **must be kept updated**: every
+new experiment, result, or structural change has to be recorded there in the same change (see
+[Keeping this file and the vault current](#keeping-this-file-and-the-vault-current)).
+
+## DivFuzz — definition, mechanisms and variants (authoritative)
+
+**Rule:** all work in this repository (code, experiment, parameter, analysis, result text) must
+follow the characteristics below. Any proposal that departs from them must be **questioned
+before it is made** and requires **explicit approval** of the change. DivFuzz is not tuned to
+make it "win": a negative result, measured rigorously and explained, is valid and goes into the
+text. There is no parameter tuning without a recorded justification.
+
+### What it is
+
+DivFuzz is a hybrid fuzzer (GA + symbolic execution) for Ethereum contracts built on top of
+ConFuzzius. It keeps the ConFuzzius core and adds **explicit diversity** through four
+mechanisms, each toggleable 1:1 in the ablation:
+
+- **U** — uniqueness in the fitness (`f_μ`): rewards branches covered only by that individual;
+- **S** — selection by phenotypic distance (`D_ph`);
+- **X** — interleaving crossover;
+- **M** — add/remove-gene mutation.
+
+With all four **off**, DivFuzz is ConFuzzius.
+
+### Fitness function (additive form — canonical)
+
+```
+Φ = d·f_δ + b·f_β + u·(f_μ + 1)
+```
+
+- `f_δ`: data-dependency fitness (write→read pairs covered);
+- `f_β`: branch fitness (branches not yet visited);
+- `f_μ`: number of branches covered **only** by this individual (unique contribution);
+- The form is **additive**, not multiplicative — it is the published formula. With `u = 0` it
+  becomes exactly the ConFuzzius fitness, which is what the ablation needs.
+
+### Parameters
+
+- **Shared (same in ConFuzzius and DivFuzz), ConFuzzius defaults:** `d = 1`, `b = 1`,
+  `p_c = 0.9`, `p_m = 0.1`, `l = 5`, `k = 10`, Z3 = 100 ms, automatic population
+  `2 × (number of ABI functions + fallback)`, `--data-dependency 1`. The effective population
+  value must be recorded in the JSON.
+- **DivFuzz-specific:** `u = 2` (frozen), selection by `D_ph`, interleaving crossover and
+  add/remove mutation (in the full variant).
+- The Table I values from the paper (`d = 0.6`, `p_m = 0.2`, `p_s = 100`) were **preliminary
+  calibration** and do **not** define the current protocol; the paper numbers do not enter the
+  dissertation as a result (they appear only as a preliminary version, with the revised
+  protocol).
+
+### Variants (1:1 ablation; same parameters in all)
+
+| Variant | M (add/remove mutation) | U (`f_μ`) | S (`D_ph`) | X (interleaving) | `u` |
+|---|:--:|:--:|:--:|:--:|:--:|
+| `base` (DivFuzz-0) | no | no | no | no | 0 |
+| `m` | yes | no | no | no | — |
+| `u` | no | yes | no | no | 2 |
+| `s` | no | no | yes | no | — |
+| `x` | no | no | no | yes | — |
+| `full` (DivFuzz) | yes | yes | yes | yes | 2 |
+
+- Only the mechanism changes between variants; `p_c`, `p_m`, `d`, `b` etc. stay the same in all.
+- `base` (all off, including M) must be **equal to ConFuzzius**; confirm with the same seed on
+  2–3 contracts before treating it as a synonym.
+- `--diversity 1` is an alias of `--variant full`.
+- **Main** comparison (E1): ConFuzzius (defaults) × `full`. The one that measures **only** the
+  effect of diversity: `full` × `base`.
+
+### Current code deviations (to fix — they are not the standard)
+
+- The fitness in `divfuzz_engine.py` is still **multiplicative**
+  (`f_δ·d + f_β·b·(f_μ+1)·u`); move it to the additive form above.
+- `base` currently keeps M (add/remove mutation); under the revised ablation, `base` turns **M
+  off as well** and becomes ConFuzzius itself. Add variant `m` (M only) to isolate the mutation.
+- `f_μ` **already enters selection** (`fitness_lookup` is passed to `selection.select` →
+  `all_fits`); any claim that it is computed and discarded is out of date.
+
+## Keeping this file and the vault current
+
+This file is a living document. Update it in the **same change** whenever you touch any of the
+following, so it never drifts from the code:
+
+- the fitness formula, mechanisms, or ablation variants (and their defaults);
+- CLI flags, shared parameters, or the effective-population rule;
+- the result JSON schema (any field an agent/report depends on);
+- the "Current code deviations" list — remove an item as soon as it is fixed, and only list
+  deviations that still exist.
+
+The **Obsidian vault** (`../docs/divfuzz`, vault name `divfuzz`) must be updated in the same
+change as well. It is a co-source of truth for narrative, experiments, results and structure, so
+**every experiment, result, or structural change gets a (dated) note there**:
+
+- new/updated experiment → note in `40 Experimentos/` (design, config, result, evidence links);
+- result/report → note in `50 Resultados e relatórios/` and a link from the experiment;
+- structural/decision change → dated note in `20 Diário de trabalho/` and/or
+  `30 Reuniões e conversas/`, plus `03 Decisões` when approved;
+- chats, raw data, backups → `70 Evidências/` (immutable) with the checksums manifest updated.
+
+If this file, the vault and the code disagree, the authoritative DivFuzz section above is the
+source of truth for behavior: either fix the code to match it, or — if the code change is
+intended — get explicit approval first and update both this file and the vault in the same
+change. Do not leave a stale note in either place.
+
 ## Tech stack
 
 - **Language**: Python 3 (written against ~3.8; see `fuzzer/requirements.txt`).
@@ -165,9 +278,13 @@ Key flags (`fuzzer/main.py:launch_argument_parser`):
 - `-g/--generations` **or** `-t/--timeout` (mutually exclusive)
 - `-n/--population-size`, `-pc`, `-pm`
 - `--algorithm {confuzzius,divfuzz}`
-- `--data-dependency 0|1`, `--diversity 0|1`, `--constraint-solving 0|1`,
-  `--environmental-instrumentation 0|1`
-- DivFuzz weights: `-dw/--data-dependency-weight`, `-bw/--branch-weight`, `-uw/--unique-branch-weight`
+- `--data-dependency 0|1`, `--diversity 0|1` (alias of `--variant full`),
+  `--constraint-solving 0|1`, `--environmental-instrumentation 0|1`
+- `--variant {full,u,s,x,m,base}` — 1:1 ablation (only with `--algorithm divfuzz`); see the
+  authoritative section above. `base` = DivFuzz-0 = all off (must match ConFuzzius).
+- DivFuzz weights: `-dw/--data-dependency-weight` = `d`, `-bw/--branch-weight` = `b`,
+  `-uw/--unique-branch-weight` = `u` (divfuzz uses `u = 2`; with the additive formula, `u = 0`
+  ⇒ ConFuzzius fitness).
 - `-r/--results` output folder or `.json`; `--seed` (int, default `settings.SEED = 42`,
   recorded in each result as `seed`); `--cfg` (emit CFG PDF); `-v`
 
@@ -258,10 +375,12 @@ cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
 ## Key concepts (where to look)
 
 - **Fitness**: `fuzzer/engine/fitness/__init__.py` — branch coverage (+ optional data-dependency
-  term). DivFuzz adds unique-branch and complementarity bonuses in `divfuzz_engine.py`.
+  term). DivFuzz adds the unique-branch term `f_μ` in `divfuzz_engine.py`; the canonical
+  formula is **additive** (`d·f_δ + b·f_β + u·(f_μ+1)`, see the DivFuzz spec above).
 - **Engines**: `engine.py` (GA), `divfuzz_engine.py` (diversity). Both call
   `fittest()/breed()`-style hooks and append `ExecutionTraceAnalyzer`.
-- **Operators**: selected in `main.py:Fuzzer.run` from `--data-dependency` / `--diversity`.
+- **Operators**: built by `utils/variant_ops.py:build_variant_operators` for a
+  `--variant`; the plain operators are the ConFuzzius ones.
 - **Environment**: `engine/environment/` holds `FuzzingEnvironment` shared across the run.
 - **Detectors**: `detectors/__init__.py` (`DetectorExecutor`) wires all vulnerability detectors.
 - **Settings/defaults**: `fuzzer/utils/settings.py` (VMs, gas, population, timeouts, RPC).
@@ -274,10 +393,15 @@ cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
   `eth-*`. Prefer the Docker image or a 3.8 virtualenv.
 - `fuzzer/COLLABORATIVE_USAGE.md` documents `--diversity-weight` and `--novelty-threshold`,
   but **those flags do not exist in `main.py`**. The real DivFuzz knobs are
-  `--diversity 1` plus `-dw/-bw/-uw`. Treat that doc as conceptual, verify flags in
-  `launch_argument_parser` before using them.
-- Operator selection in `Fuzzer.run` uses sequential `if data_dependency` / `if diversity ...
-  else ...`; enabling both means the `--diversity` branch wins. Check before tuning.
+  `--variant {full,u,s,x,m,base}` (or `--diversity 1` = `full`) plus `-dw/-bw/-uw`. Treat that
+  doc as conceptual, verify flags in `launch_argument_parser` before using them.
+- Operator selection in `Fuzzer.run` goes through `utils/variant_ops.py`
+  (`resolve_variant` + `build_variant_operators`) for `--algorithm divfuzz`; Confuzzius uses
+  its plain operators. Do **not** re-add the old sequential `if data_dependency / if diversity`
+  branches — they bypass the ablation variants and contradict the spec.
+- `variant_ops.variant_flags` currently turns the add/remove mutation **on for `base`**; per the
+  authoritative spec, `base` must be the ConFuzzius (plain mutation) and a new `m` variant must
+  carry the add/remove mutation alone. Fix before any ablation run.
 - `-r` with a folder writes a **new file per run** (`<tag-><contract>-<run_id>.json`) and
   never deletes/reuses an existing one. Only an explicit `-r ...json` target is overwritten
   (`main.py:main`).

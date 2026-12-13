@@ -510,6 +510,11 @@ PAGE = r"""<!doctype html>
     <canvas id="spark" width="1000" height="120"></canvas>
   </section>
   <section class="panel">
+    <h2>Recursos</h2>
+    <div id="hostinfo" class="muted"></div>
+    <div id="containers"></div>
+  </section>
+  <section class="panel">
     <h2>Tasks</h2>
     <div class="filters">
       <select id="f-algo"><option value="">todos algoritmos</option></select>
@@ -536,11 +541,6 @@ PAGE = r"""<!doctype html>
   <section class="panel">
     <h2>Falhas</h2>
     <div id="failures"></div>
-  </section>
-  <section class="panel">
-    <h2>Recursos</h2>
-    <div id="hostinfo" class="muted"></div>
-    <div id="containers"></div>
   </section>
 </main>
 <footer><span id="gen" class="muted"></span></footer>

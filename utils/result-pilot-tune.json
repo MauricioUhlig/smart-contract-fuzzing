@@ -1,0 +1,98 @@
+[
+  {
+    "file": "block_dependency/timed_crowdsale.sol",
+    "contracts": [
+      {
+        "name": "TimedCrowdsale",
+        "annotations": {
+          "vulnerable_lines": [
+            13
+          ],
+          "reports": [
+            "BLOCK_DEPENDENCY"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "file": "integer_overflows/overflow_single_tx.sol",
+    "contracts": [
+      {
+        "name": "IntegerOverflowSingleTransaction",
+        "annotations": {
+          "vulnerable_lines": [
+            18,
+            24,
+            30,
+            36,
+            42,
+            48
+          ],
+          "reports": [
+            "INTEGER_OVERFLOW",
+            "INTEGER_OVERFLOW",
+            "INTEGER_OVERFLOW",
+            "INTEGER_OVERFLOW",
+            "INTEGER_OVERFLOW",
+            "INTEGER_OVERFLOW"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "file": "reentrancy/reentrancy_dao.sol",
+    "contracts": [
+      {
+        "name": "ReentrancyDAO",
+        "annotations": {
+          "vulnerable_lines": [
+            18
+          ],
+          "reports": [
+            "REENTRANCY"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "file": "block_dependency/smart_billions.sol",
+    "contracts": [
+      {
+        "name": "SmartBillions",
+        "annotations": {
+          "vulnerable_lines": [
+            523,
+            560,
+            700,
+            702,
+            704,
+            706,
+            708,
+            710,
+            712,
+            714,
+            716,
+            718
+          ],
+          "reports": [
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY",
+            "BLOCK_DEPENDENCY"
+          ]
+        }
+      }
+    ]
+  }
+]

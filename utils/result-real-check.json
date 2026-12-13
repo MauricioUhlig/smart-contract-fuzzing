@@ -1,0 +1,26 @@
+[
+  {
+    "file": "access_control/FibonacciBalance.sol",
+    "contracts": [
+      {
+        "name": "FibonacciBalance"
+      }
+    ]
+  },
+  {
+    "file": "reentrancy/etherbank.sol",
+    "contracts": [
+      {
+        "name": "EtherBank"
+      }
+    ]
+  },
+  {
+    "file": "bad_randomness/lottery.sol",
+    "contracts": [
+      {
+        "name": "Lottery"
+      }
+    ]
+  }
+]
