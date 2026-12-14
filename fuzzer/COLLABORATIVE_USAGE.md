@@ -1,233 +1,103 @@
-# divfuzz Diversity Engine Usage Guide
+# DivFuzz engine — usage notes
 
-## Overview
+DivFuzz is a hybrid fuzzer (genetic algorithm + symbolic execution) built on the
+ConFuzzius core. It keeps the ConFuzzius search and adds **explicit diversity**
+through four toggleable mechanisms. With all four off it is ConFuzzius.
 
-The divfuzz Diversity Engine is a novel evolutionary algorithm that focuses on maintaining population diversity to achieve better group-fitness scores. Unlike traditional genetic algorithms that optimize individual fitness, this approach considers the collective performance of the entire population.
+The authoritative definition lives in `AGENTS.md` (section "DivFuzz — definition,
+mechanisms and variants"). This file is only an operational quick reference.
 
-## Key Features
+## Mechanisms
 
-### 1. Population-Based Fitness Function
-- **Individual Fitness**: Traditional branch coverage fitness
-- **Unique Contribution Bonus**: Rewards individuals covering branches not covered by others
-- **Complementarity Bonus**: Rewards individuals covering rarely-covered branches
-- **Formula**: `Total Fitness = Individual Fitness + (Unique + Complementarity) × Diversity Weight`
+- **M** — add/remove-gene mutation (`DiversityMutation`).
+- **U** — uniqueness term in the fitness (`f_μ`): branches covered only by that individual.
+- **S** — selection by phenotypic distance (`D_ph`, `DiversityLinearRankingSelection`).
+- **X** — interleaving crossover (`DiversityCrossover`).
 
-### 2. Diversity-Based Selection
-- Uses tournament selection with diversity consideration
-- Balances fitness and behavioral diversity
-- Prevents premature convergence to local optima
-- Maintains population variety throughout evolution
-
-### 3. Enhanced Crossover for Diversity
-- Interleaved crossover that maximizes offspring diversity
-- Shuffles parent genes before combining
-- Alternates genes from both parents
-- Creates children that explore different solution spaces
-
-### 4. Diversity-Aware Mutation
-- Adaptive mutation rates based on gene frequency
-- Higher mutation for common genes (promotes exploration)
-- Lower mutation for rare genes (preserves diversity)
-- Dynamic add/remove operations for chromosome length variation
-
-### 5. Archive of Diverse Solutions
-- Maintains archive of novel high-performing solutions
-- Novelty threshold prevents similar solutions
-- Preserves diverse approaches to coverage
-- Maximum archive size: 20 solutions
-
-## Usage
-
-### Basic Command
-
-```bash
-python main.py \
-  --source contract.sol \
-  --contract ContractName \
-  --algorithm divfuzz \
-  -g 50 \
-  -n 20
-```
-
-### Advanced Configuration
-```bash
-python3 fuzzer/main.py \
-  --source examples/RemiCoin/contracts/RemiCoin.sol \
-  --contract RemiCoin \
-  --algorithm divfuzz \
-  --generations 100 \
-  --population-size 30 \
-  --diversity-weight 0.4 \
-  --novelty-threshold 0.6 \
-  --probability-crossover 0.9 \
-  --probability-mutation 0.15 \
-  --solc v0.4.26 \
-  --evm byzantium
-```
-
-## Parameters
-
-### Algorithm Selection
-- `--algorithm divfuzz` - Use divfuzz Diversity Engine
-
-### Diversity Parameters
-- `--diversity-weight <float>` - Weight for diversity in fitness calculation (default: 0.3)
-  - Range: 0.0 to 1.0
-  - Higher values prioritize diversity over individual fitness
-  - Recommended: 0.2 - 0.5
-
-- `--novelty-threshold <float>` - Behavioral distance threshold for archive novelty (default: 0.5)
-  - Range: 0.0 to 1.0
-  - Higher values require more diverse solutions for archive
-  - Recommended: 0.4 - 0.7
-
-### Standard Evolutionary Parameters
-- `-g, --generations <int>` - Number of evolution iterations (default: 10)
-- `-n, --population-size <int>` - Population size (must be even)
-- `-pc, --probability-crossover <float>` - Crossover probability (default: 0.9)
-- `-pm, --probability-mutation <float>` - Base mutation probability (default: 0.1)
-
-## How It Works
-
-### Evolution Loop
-
-1. **Execute Population**: Run all individuals and collect coverage data
-2. **Calculate divfuzz Fitness**: 
-   - Compute individual fitness (branch coverage)
-   - Add unique contribution bonus
-   - Add complementarity bonus
-3. **Measure Diversity**: Calculate population-wide behavioral diversity
-4. **Update Archive**: Store novel high-performing solutions
-5. **Create New Generation**:
-   - Select parents using diversity-based tournament
-   - Apply diversity-promoting crossover
-   - Apply adaptive mutation
-6. **Repeat** until generations complete or timeout
-
-### Diversity Metrics
-
-**Behavioral Distance**: Measures how different two individuals are based on:
-- Chromosome length differences
-- Function call differences
-- Account usage differences
-
-**Population Diversity**: Average behavioral distance between all pairs of individuals
-
-### Fitness Components
-
-**Individual Fitness**:
-- Branch coverage score (standard)
-- Data dependency coverage (if enabled)
-
-**Group Contribution**:
-- Unique branches: Branches only this individual covers
-- Complementarity: Branches covered by <30% of population
-
-## When to Use divfuzz Engine
-
-### Best For:
-- Complex contracts with many execution paths
-- Contracts where diverse test cases are needed
-- Avoiding premature convergence
-- Maximizing overall coverage across population
-- Finding rare edge cases
-
-### Compared to GA:
-- **GA**: Fast convergence, may miss rare paths
-- **divfuzz**: Slower but more thorough, better diversity
-
-### Compared to PSO:
-- **PSO**: Good for continuous optimization
-- **divfuzz**: Better for discrete test case generation
-
-## Example Scenarios
-
-### Scenario 1: High Diversity Needed
-```bash
-# Maximize diversity for complex contract
-python main.py \
-  --source complex_contract.sol \
-  --contract ComplexContract \
-  --algorithm divfuzz \
-  --diversity-weight 0.5 \
-  --novelty-threshold 0.7 \
-  -g 100 \
-  -n 40
-```
-
-### Scenario 2: Balanced Approach
-```bash
-# Balance fitness and diversity
-python main.py \
-  --source contract.sol \
-  --contract MyContract \
-  --algorithm divfuzz \
-  --diversity-weight 0.3 \
-  --novelty-threshold 0.5 \
-  -g 50 \
-  -n 20
-```
-
-### Scenario 3: Quick Exploration
-```bash
-# Fast diverse exploration
-python main.py \
-  --source contract.sol \
-  --contract MyContract \
-  --algorithm divfuzz \
-  --diversity-weight 0.2 \
-  -g 30 \
-  -n 16 \
-  -pm 0.2
-```
-
-## Output Interpretation
-
-### Log Messages
+## Fitness (canonical, additive)
 
 ```
-Generation 1/50 | Best Fitness: 15.20 | Avg Fitness: 8.45 | Diversity: 0.623 | Coverage: 42 | Time: 2.31s
+Φ = d·f_δ + b·f_β + u·(f_μ + 1)
 ```
 
-- **Best Fitness**: Highest divfuzz fitness in population
-- **Avg Fitness**: Average divfuzz fitness
-- **Diversity**: Population diversity score (0-1, higher is more diverse)
-- **Coverage**: Total unique branches covered
-- **Time**: Generation execution time
+- `f_δ`: data-dependency fitness (only when `--data-dependency 1`);
+- `f_β`: branch fitness;
+- `f_μ`: unique-branch count; the third term is **absent** when U is off.
+- With U off: `Φ = d·f_δ + b·f_β` = the ConFuzzius fitness (so `base` is ConFuzzius).
 
-### Final Summary
+Defaults: `d = 1`, `b = 1`, `u = 2`, `p_c = 0.9`, `p_m = 0.1`, automatic population
+`2 × (number of ABI functions + fallback)`.
+
+## Variants (1:1 ablation, same parameters in all)
+
+| Variant | M | U | S | X |
+|---|:--:|:--:|:--:|:--:|
+| `base` | no | no | no | no |
+| `m` | yes | no | no | no |
+| `u` | no | yes | no | no |
+| `s` | no | no | yes | no |
+| `x` | no | no | no | yes |
+| `full` | yes | yes | yes | yes |
+
+`--diversity 1` is an alias of `--variant full`. `base` reproduces ConFuzzius with
+the same seed in generation-bounded runs (`-g`); with `-t` runs are wall-clock and
+not bit-identical, only the search procedure/fitness/operators are equivalent.
+
+## Flags
 
 ```
-Evolution completed in 125.43s
-Final coverage: 87 branches
-Archive size: 18 diverse solutions
+--algorithm divfuzz          use the DivFuzz engine
+--variant {full,u,s,x,m,base} ablation variant
+--diversity {0,1}            1 = full
+-dw  / --data-dependency-weight   d
+-bw  / --branch-weight            b
+-uw  / --unique-branch-weight     u (default 2)
+--data-dependency {0,1}      include the f_δ term (use 1 for the experiments)
+-g / -t                      generations (deterministic) or seconds (wall-clock)
+-n  / -pc / -pm              population size, crossover and mutation probability
+--seed N                     one global seed (default 42)
+-r <folder>                  one JSON file per run
 ```
 
-- **Final coverage**: Total branches discovered
-- **Archive size**: Number of diverse solutions preserved
+## Examples
 
-## Tips for Best Results
+```sh
+# full DivFuzz (U+S+X+M)
+./divfuzz -s examples/RemiCoin/contracts/RemiCoin.sol -c RemiCoin \
+    --solc v0.4.26 --evm byzantium --variant full --data-dependency 1 -g 20
 
-1. **Start with default parameters** and adjust based on results
-2. **Increase diversity_weight** if population converges too quickly
-3. **Increase novelty_threshold** to maintain more diverse archive
-4. **Larger populations** (30-50) work better for complex contracts
-5. **Higher mutation rates** (0.15-0.2) promote more exploration
-6. **Monitor diversity metric** - should stay above 0.3 for good exploration
+# one mechanism at a time
+./divfuzz -s examples/TokenSale/contracts/TokenSale.sol -c TokenSale \
+    --solc v0.4.26 --evm byzantium --variant m --data-dependency 1 -t 600
 
-## Troubleshooting
+# DivFuzz-0 (same as ConFuzzius)
+./divfuzz -s examples/ILF/grid.sol -c Grid \
+    --solc v0.4.26 --evm byzantium --variant base --data-dependency 1 -g 10
+```
 
-**Low diversity (<0.2)**:
-- Increase `--diversity-weight`
-- Increase `--probability-mutation`
-- Increase population size
+## Execution loop
 
-**Slow convergence**:
-- Decrease `--diversity-weight`
-- Increase population size
-- Increase generations
+For each generation: compute fitness from the current (already executed)
+population, breed the new generation, then execute it. This matches the
+ConFuzzius order (`setup` executes the initial population once).
 
-**Low coverage**:
-- Increase generations
-- Adjust `--diversity-weight` (try both higher and lower)
-- Enable data dependency analysis with `--data-dependency 1`
+## Output
+
+One JSON per run under the `-r` folder. Besides coverage/transactions/generations
+it records `seed`, `algorithm`, `run_id`, `population_size`, `config` (`commit`,
+`p_c`, `p_m`, `--data-dependency`, `d/b/u`, `l`, solver timeout) and, for DivFuzz,
+`variant`, `uniqueness`, `mechanisms` (M/U/S/X flags) and `selection_diversity`
+(CPU seconds of the `D_ph` distance search, per generation).
+
+## Profiling
+
+Run with `PROFILING=1` to write `divfuzz_engine_run.prof` (current directory):
+
+```sh
+PROFILING=1 ./divfuzz -s examples/RemiCoin/contracts/RemiCoin.sol -c RemiCoin \
+    --solc v0.4.26 --evm byzantium --variant full --data-dependency 1 -g 20
+python3 -c "import pstats; pstats.Stats('divfuzz_engine_run.prof').sort_stats('tottime').print_stats(20)"
+```
+
+Only implementation-level optimizations (same algorithm) are allowed; document
+both versions in the text.

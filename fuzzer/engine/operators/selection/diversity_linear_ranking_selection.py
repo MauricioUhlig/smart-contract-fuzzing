@@ -23,7 +23,7 @@ class DiversityLinearRankingSelection(Selection):
         # Selection probabilities for the worst and best individuals.
         self.pmin, self.pmax = pmin, pmax
 
-        # Timing accumulators for the phenotypic-distance fallback path.
+        # Timing accumulators (CPU time) for the phenotypic-distance fallback path.
         self.diversity_time = 0.0
         self.diversity_calls = 0
         self.distance_evaluations = 0
@@ -96,9 +96,10 @@ class DiversityLinearRankingSelection(Selection):
 
     def find_most_diverse(self, target_individual, other_individuals):
         """
-        Find most diverse individual using exhaustive search
+        Find most diverse individual using exhaustive search.
+        Timing uses CPU time (process_time) so it is robust under parallel runs.
         """
-        start = time.perf_counter()
+        start = time.process_time()
 
         # Extract features for target individual
         target_features = DiversityLinearRankingSelection.extract_behavioral_features(target_individual)
@@ -115,7 +116,7 @@ class DiversityLinearRankingSelection(Selection):
                 max_distance = distance
                 most_diverse = other
 
-        self.diversity_time += time.perf_counter() - start
+        self.diversity_time += time.process_time() - start
         self.diversity_calls += 1
         self.distance_evaluations += len(other_individuals)
 

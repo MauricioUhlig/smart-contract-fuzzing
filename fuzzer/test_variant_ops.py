@@ -91,6 +91,13 @@ def demo():
     selection, _, _, _ = build_variant_operators("base", env_no_dd)
     assert isinstance(selection, LinearRankingSelection)
 
+    # Small population guard: a missing mother must not crash cross().
+    from engine.components import Individual
+    father = Individual(generator=None)
+    father.chromosome = [{"arguments": ["0x0"]}]
+    c1, c2 = DiversityCrossover(pc=0.9).cross(father, None)
+    assert isinstance(c1, Individual) and isinstance(c2, Individual)
+
     print("variant_ops + fitness OK")
 
 

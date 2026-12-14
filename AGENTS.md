@@ -359,7 +359,8 @@ since the run started**, not a per-generation delta), `transactions`, `code_cove
 `tag`, `algorithm`, `run_id`, `population_size`, and `config` (effective `commit`,
 `probability_crossover`, `probability_mutation`, `data_dependency`, the `d/b/u` weights,
 `max_individual_length`, `solver_timeout`). DivFuzz runs also record `variant`, `uniqueness`
-and `mechanisms` (M/U/S/X flags), plus `selection_diversity`. The report pipeline and Go
+and `mechanisms` (M/U/S/X flags), plus `selection_diversity` (`time` = CPU seconds of the `D_ph`
+distance search, per generation). The report pipeline and Go
 generator read the legacy fields — keep them stable.
 
 **One file per execution.** When `-r` is a folder, the filename is
@@ -397,10 +398,11 @@ cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
   `from evm ...`, `from engine ...` (relative to the `fuzzer/` package directory).
 - Python deps are old and pinned; newer Python (3.12+) may break `py-evm==0.3.0a1` /
   `eth-*`. Prefer the Docker image or a 3.8 virtualenv.
-- `fuzzer/COLLABORATIVE_USAGE.md` documents `--diversity-weight` and `--novelty-threshold`,
-  but **those flags do not exist in `main.py`**. The real DivFuzz knobs are
-  `--variant {full,u,s,x,m,base}` (or `--diversity 1` = `full`) plus `-dw/-bw/-uw`. Treat that
-  doc as conceptual, verify flags in `launch_argument_parser` before using them.
+- `fuzzer/COLLABORATIVE_USAGE.md` is the DivFuzz usage quick reference (mechanisms, flags,
+  variants, profiling); it matches `main.py`. Verify flags in `launch_argument_parser` before
+  using them.
+- Profiling: set `PROFILING=1` to write `engine_run.prof` (Confuzzius engine) or
+  `divfuzz_engine_run.prof` (DivFuzz engine) in the current directory.
 - Operator selection in `Fuzzer.run` goes through `utils/variant_ops.py`
   (`resolve_variant` + `build_variant_operators`) for `--algorithm divfuzz`; Confuzzius uses
   its plain operators. Do **not** re-add the old sequential `if data_dependency / if diversity`

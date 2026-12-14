@@ -5,9 +5,12 @@ import pprint
 
 from utils import settings
 
+import os
 import random
 import math
 import time
+import cProfile
+import pstats
 from utils.utils import *
 from engine.fitness import fitness_function, compute_branch_coverage_fitness, compute_data_dependency_fitness, divfuzz_fitness_value
 from functools import wraps
@@ -127,6 +130,7 @@ class DivFuzzEngine:
         # Store current generation number.
         self.current_generation = -1  # Starts from 0.
         
+    @do_profile(filename='divfuzz_engine_run.prof')
     def run(self, env, ng):
         """Main evolution loop with divfuzz fitness and diversity maintenance"""
         self.logger.info("Starting DivFuzz Evolutionary Engine")
@@ -214,6 +218,7 @@ class DivFuzzEngine:
             raise e
         finally:
             # Persist phenotypic-distance timing before finalizers write results.
+            # `time` values are CPU seconds (process_time) of the D_ph search only.
             if hasattr(self.selection, 'diversity_time'):
                 total_time = self.selection.diversity_time
                 calls = self.selection.diversity_calls
