@@ -13,6 +13,29 @@ import subprocess
 from web3 import Web3
 from .settings import LOGGING_LEVEL
 
+def get_git_commit():
+    """Best-effort current commit from .git (the container image has no git)."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    git_dir = os.path.join(root, ".git")
+    try:
+        with open(os.path.join(git_dir, "HEAD")) as f:
+            head = f.read().strip()
+        if not head.startswith("ref:"):
+            return head or None
+        ref = head.split("ref:", 1)[1].strip()
+        ref_path = os.path.join(git_dir, ref)
+        if os.path.exists(ref_path):
+            with open(ref_path) as f:
+                return f.read().strip() or None
+        with open(os.path.join(git_dir, "packed-refs")) as f:
+            for line in f:
+                parts = line.strip().split()
+                if len(parts) == 2 and parts[1] == ref:
+                    return parts[0]
+    except OSError:
+        pass
+    return None
+
 def initialize_logger(name):
     logger = logging.getLogger(name)
     logger.title = lambda *a: logger.info(*[bold(x) for x in a])

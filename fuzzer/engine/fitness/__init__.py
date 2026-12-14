@@ -33,3 +33,14 @@ def compute_data_dependency_fitness(indv, data_dependencies):
                     data_dependency_fitness += 1
 
     return data_dependency_fitness
+
+def divfuzz_fitness_value(f_delta, f_beta, f_mu, d=1.0, b=1.0, u=2.0, use_unique=True):
+    """Canonical additive DivFuzz fitness: Phi = d*f_delta + b*f_beta + u*(f_mu+1).
+
+    With the uniqueness mechanism off the third term is absent, so the value is
+    exactly the ConFuzzius fitness (d*f_delta + b*f_beta).
+    """
+    value = d * f_delta + b * f_beta
+    if use_unique:
+        value += u * (f_mu + 1)
+    return value

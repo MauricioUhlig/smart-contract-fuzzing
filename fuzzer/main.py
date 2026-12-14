@@ -155,7 +155,9 @@ class Fuzzer:
         # Create genetic operators
         variant = resolve_variant(self.args) if self.args.algorithm == 'divfuzz' else None
         if variant is not None:
-            selection, crossover, mutation, _ = build_variant_operators(variant, self.env)
+            selection, crossover, mutation, flags = build_variant_operators(variant, self.env)
+            self.env.results["variant"] = variant
+            self.env.results["mechanisms"] = flags
         elif self.args.data_dependency:
             selection = DataDependencyLinearRankingSelection(env=self.env)
             crossover = DataDependencyCrossover(pc=settings.PROBABILITY_CROSSOVER, env=self.env)
@@ -331,7 +333,7 @@ def launch_argument_parser():
                         help="Weight of Uncovered Branch on Fitness score. (Default: 1)", action="store",
                         dest="branch_weight", type=float)
     parser.add_argument("-uw", "--unique-branch-weight",
-                        help="Weight of Unique Branch Coverage on Fitness score. (Default: 1)", action="store",
+                        help="Weight of Unique Branch Coverage on Fitness score. (Default: 2)", action="store",
                         dest="unique_branch_weight", type=float)
 
     # Miscellaneous parameters
@@ -349,10 +351,11 @@ def launch_argument_parser():
                         help="Disable/Enable diversity analysis: 0 - Disable, 1 - Enable (default: 0). Alias of --variant full.", action="store",
                         dest="diversity", type=int)
     parser.add_argument("--variant",
-                        help="Ablation variant for --algorithm divfuzz: full (U+S+X), u (unicity only), "
-                             "x (crossover only), s (selection only), base (none; same mutation). Default: legacy --diversity behaviour.",
+                        help="Ablation variant for --algorithm divfuzz: full (M+U+S+X), m (mutation only), "
+                             "u (unicity only), x (crossover only), s (selection only), base (none; same as ConFuzzius). "
+                             "Default: legacy --diversity behaviour.",
                         action="store", dest="variant", type=str,
-                        choices=['full', 'u', 'x', 's', 'base'])
+                        choices=['full', 'm', 'u', 'x', 's', 'base'])
     parser.add_argument("--constraint-solving",
                         help="Disable/Enable constraint solving: 0 - Disable, 1 - Enable (default: 1)", action="store",
                         dest="constraint_solving", type=int)
@@ -412,7 +415,7 @@ def launch_argument_parser():
     if args.branch_weight == None:
         args.branch_weight = 1.0
     if args.unique_branch_weight == None:
-        args.unique_branch_weight = 1.0
+        args.unique_branch_weight = 2.0
     
 
     if args.environmental_instrumentation == 1:

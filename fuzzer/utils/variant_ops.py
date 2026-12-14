@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""Ablation variants for the DivFuzz engine (U/S/X toggled 1:1).
+"""Ablation variants for the DivFuzz engine (M/U/S/X toggled 1:1).
 
+M = add/remove-gene mutation (DiversityMutation)
 U = uniqueness term in the fitness (``f_mu``)
 S = selection by phenotypic distance (``D_ph``)
 X = interleaving crossover (DiversityCrossover)
 
-Mutation (add/remove genes) is kept ON in every DivFuzz variant, so it is a
-constant mechanism and not part of the ablation itself.
+Only the mechanism named by the variant is on: ``base`` is exactly the
+ConFuzzius operators/fitness (all off), ``m`` isolates the mutation, etc.
 """
 
 from utils import settings
 
-KNOWN_VARIANTS = ("full", "u", "x", "s", "base")
+KNOWN_VARIANTS = ("full", "u", "x", "s", "m", "base")
 
 
 def resolve_variant(args):
@@ -26,20 +27,21 @@ def resolve_variant(args):
 
 
 def variant_flags(variant):
-    """Map a variant name to the U/S/X/mutation switches."""
+    """Map a variant name to the M/U/S/X switches (1:1 ablation)."""
     if variant not in KNOWN_VARIANTS:
         raise ValueError("unknown DivFuzz variant: %r" % (variant,))
     return {
         "unique": variant in ("full", "u"),
         "div_selection": variant in ("full", "s"),
         "div_crossover": variant in ("full", "x"),
-        "div_mutation": variant in ("full", "u", "x", "s", "base"),
+        "div_mutation": variant in ("full", "m"),
     }
 
 
 def build_variant_operators(variant, env):
     """Build the selection/crossover/mutation operators for a variant."""
     from engine.operators import (
+        LinearRankingSelection,
         DataDependencyLinearRankingSelection,
         DataDependencyCrossover,
         DiversityLinearRankingSelection,
@@ -52,8 +54,11 @@ def build_variant_operators(variant, env):
 
     if flags["div_selection"]:
         selection = DiversityLinearRankingSelection(env=env)
-    else:
+    elif getattr(env.args, "data_dependency", 0):
         selection = DataDependencyLinearRankingSelection(env=env)
+    else:
+        # Same selection ConFuzzius uses when data-dependency is disabled.
+        selection = LinearRankingSelection()
 
     if flags["div_crossover"]:
         crossover = DiversityCrossover(pc=settings.PROBABILITY_CROSSOVER)

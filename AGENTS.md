@@ -90,14 +90,17 @@ With all four **off**, DivFuzz is ConFuzzius.
 - **Main** comparison (E1): ConFuzzius (defaults) × `full`. The one that measures **only** the
   effect of diversity: `full` × `base`.
 
-### Current code deviations (to fix — they are not the standard)
+### Current code status
 
-- The fitness in `divfuzz_engine.py` is still **multiplicative**
-  (`f_δ·d + f_β·b·(f_μ+1)·u`); move it to the additive form above.
-- `base` currently keeps M (add/remove mutation); under the revised ablation, `base` turns **M
-  off as well** and becomes ConFuzzius itself. Add variant `m` (M only) to isolate the mutation.
-- `f_μ` **already enters selection** (`fitness_lookup` is passed to `selection.select` →
-  `all_fits`); any claim that it is computed and discarded is out of date.
+The code now follows the standard above: the fitness is **additive** (`d·f_δ + b·f_β + u·(f_μ+1)`,
+with the uniqueness term absent when U is off), `base` has **all mechanisms off** (plain mutation,
+same operators as ConFuzzius) and `m` isolates the add/remove mutation, and `f_μ` enters selection
+through `fitness_lookup`. The DivFuzz loop now breeds and then executes the new generation (same
+order as ConFuzzius), so `base` reproduces ConFuzzius with the same seed — validated on RemiCoin,
+TokenSale and Grid (`-g 10`, same seed): identical generation series, transactions and coverage
+(only timing fields differ). With `-t`, runs are wall-clock and not exactly reproducible, so
+equality is not expected there; the equivalence is of the search procedure/fitness/operators.
+No open code deviations.
 
 ## Keeping this file and the vault current
 
@@ -353,8 +356,11 @@ Each result file is a JSON object keyed by contract name, with:
 unique_transactions, code_coverage, branch_coverage}`, where **`time` is cumulative seconds
 since the run started**, not a per-generation delta), `transactions`, `code_coverage`,
 `branch_coverage`, `execution_time`, `memory_consumption`, `address_under_test`, `seed`,
-`tag`, `algorithm`, `run_id`. The report pipeline and Go generator read exactly these fields —
-keep them stable.
+`tag`, `algorithm`, `run_id`, `population_size`, and `config` (effective `commit`,
+`probability_crossover`, `probability_mutation`, `data_dependency`, the `d/b/u` weights,
+`max_individual_length`, `solver_timeout`). DivFuzz runs also record `variant`, `uniqueness`
+and `mechanisms` (M/U/S/X flags), plus `selection_diversity`. The report pipeline and Go
+generator read the legacy fields — keep them stable.
 
 **One file per execution.** When `-r` is a folder, the filename is
 `<folder>/<tag-><contract>-<run_id>.json` (`run_id` = timestamp+random, minted in
@@ -399,9 +405,10 @@ cd utils && ./report.sh [results_folder] [output_dir] [interval] [maxtime]
   (`resolve_variant` + `build_variant_operators`) for `--algorithm divfuzz`; Confuzzius uses
   its plain operators. Do **not** re-add the old sequential `if data_dependency / if diversity`
   branches — they bypass the ablation variants and contradict the spec.
-- `variant_ops.variant_flags` currently turns the add/remove mutation **on for `base`**; per the
-  authoritative spec, `base` must be the ConFuzzius (plain mutation) and a new `m` variant must
-  carry the add/remove mutation alone. Fix before any ablation run.
+- `variant_ops.variant_flags` implements the 1:1 ablation: only the named mechanism is on
+  (`m` = add/remove mutation, `u` = uniqueness, `s` = `D_ph`, `x` = interleaving, `full` = all,
+  `base` = none = ConFuzzius). `base` uses the same operators as the ConFuzzius path (plain
+  mutation; `LinearRankingSelection` when `--data-dependency 0`).
 - `-r` with a folder writes a **new file per run** (`<tag-><contract>-<run_id>.json`) and
   never deletes/reuses an existing one. Only an explicit `-r ...json` target is overwritten
   (`main.py:main`).

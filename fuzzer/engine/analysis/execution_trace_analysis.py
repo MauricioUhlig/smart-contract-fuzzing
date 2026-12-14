@@ -11,7 +11,7 @@ from engine.plugin_interfaces import OnTheFlyAnalysis
 
 from engine.fitness import fitness_function
 
-from utils.utils import initialize_logger, convert_stack_value_to_int, convert_stack_value_to_hex, normalize_32_byte_hex_address, get_function_signature_mapping
+from utils.utils import initialize_logger, convert_stack_value_to_int, convert_stack_value_to_hex, normalize_32_byte_hex_address, get_function_signature_mapping, get_git_commit
 from eth._utils.address import force_bytes_to_address
 from eth_utils import to_hex, to_int, int_to_big_endian, encode_hex, ValidationError, to_canonical_address, to_normalized_address
 
@@ -750,6 +750,20 @@ class ExecutionTraceAnalyzer(OnTheFlyAnalysis):
         self.env.results["tag"] = self.env.args.tag
         self.env.results["algorithm"] = self.env.args.algorithm
         self.env.results["run_id"] = getattr(self.env.args, "run_id", None)
+
+        # Effective configuration actually used by this run.
+        self.env.results["population_size"] = population.size
+        self.env.results["config"] = {
+            "commit": get_git_commit(),
+            "probability_crossover": settings.PROBABILITY_CROSSOVER,
+            "probability_mutation": settings.PROBABILITY_MUTATION,
+            "data_dependency": getattr(self.env.args, "data_dependency", 0),
+            "data_dependency_weight": getattr(self.env.args, "data_dependency_weight", None),
+            "branch_weight": getattr(self.env.args, "branch_weight", None),
+            "unique_branch_weight": getattr(self.env.args, "unique_branch_weight", None),
+            "max_individual_length": settings.MAX_INDIVIDUAL_LENGTH,
+            "solver_timeout": settings.SOLVER_TIMEOUT,
+        }
 
 
         #  Write results to file

@@ -24,7 +24,11 @@ class DiversityCrossover(Crossover):
         """
         Enhanced crossover that promotes diversity with better performance
         """
-        if random.random() > self.pc or mother is None:
+        if mother is None:
+            # Small population: D_ph may not find a diverse partner.
+            return father.clone(), father.clone()
+
+        if random.random() > self.pc:
             return father.clone(), mother.clone()
         
         _father = father.clone()

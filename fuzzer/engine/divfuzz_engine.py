@@ -9,7 +9,7 @@ import random
 import math
 import time
 from utils.utils import *
-from engine.fitness import fitness_function, compute_branch_coverage_fitness, compute_data_dependency_fitness
+from engine.fitness import fitness_function, compute_branch_coverage_fitness, compute_data_dependency_fitness, divfuzz_fitness_value
 from functools import wraps
 
 from .components import Individual, Population
@@ -107,7 +107,7 @@ class DivFuzzEngine:
         
         self.data_dependency_weight = args.data_dependency_weight if hasattr(args, 'data_dependency_weight') else 1.0
         self.branch_weight = args.branch_weight if hasattr(args, 'branch_weight') else 1.0
-        self.unique_branch_weight = args.unique_branch_weight if hasattr(args, 'unique_branch_weight') else 1.0
+        self.unique_branch_weight = args.unique_branch_weight if hasattr(args, 'unique_branch_weight') else 2.0
 
         # Ablation variant (U/S/X toggled 1:1). None keeps the legacy behaviour,
         # where the uniqueness term was always applied.
@@ -154,13 +154,11 @@ class DivFuzzEngine:
             while g < ng or settings.GLOBAL_TIMEOUT:
                 if settings.GLOBAL_TIMEOUT and time.time() - execution_begin >= settings.GLOBAL_TIMEOUT:
                     break
-                gen_start = time.time()
                 
                 self.current_generation = g
 
-                # Execute all individuals and collect results
-                self._execute_population(g)
-                
+                # The current population was executed at the end of the previous
+                # iteration (or in the setup step for g = 0).
                 # Calculate divfuzz fitness (individual + population-based)
                 fitness_scores = self._calculate_divfuzz_fitness(env)
 
@@ -196,9 +194,7 @@ class DivFuzzEngine:
                 
                 # Replace population
                 self.population.individuals = new_population[:self.population.size]
-                
-                
-                
+
                 # Logging
                 best_fitness = max(fitness_scores.values())
                 avg_fitness = sum(fitness_scores.values()) / len(fitness_scores)
@@ -206,6 +202,9 @@ class DivFuzzEngine:
                 self.logger.info(f"Generation {g + 1}/{ng} | "
                             f"Best Fitness: {best_fitness:.2f} | "
                             f"Avg Fitness: {avg_fitness:.2f}")
+
+                # Execute the newly bred generation (same order as ConFuzzius).
+                self._execute_population(g)
                 
                 g += 1
         except Exception as e:
@@ -243,26 +242,41 @@ class DivFuzzEngine:
     
     def _calculate_divfuzz_fitness(self, env):
         """
-        Calculate fitness considering data dependencies, branch coverage and unique branch coverage
+        Calculate the additive DivFuzz fitness:
+            Phi = d*f_delta + b*f_beta + u*(f_mu + 1)
+        with the uniqueness term only when the U mechanism is on (so base is the
+        ConFuzzius fitness) and the data-dependency term gated like ConFuzzius.
         """
         fitness_scores = {}
         branch_coverage = {}
         data_dependencie = {}
+        use_data_dependency = getattr(env.args, "data_dependency", 0)
         
         if self.use_unique:
             unique_contributions = self._calculate_divfuzz_unique_contribution(env)
         else:
-            # Variant without U: the (f_mu + 1) factor collapses to 1.
+            # Variant without U: the uniqueness term is absent.
             unique_contributions = {ind.hash: 0.0 for ind in self.population.individuals}
 
         for individual in self.population.individuals:
             branch_coverage[individual.hash] = compute_branch_coverage_fitness(env.individual_branches[individual.hash], env.code_coverage)
-            data_dependencie[individual.hash] = compute_data_dependency_fitness(individual, env.data_dependencies)
+            if use_data_dependency:
+                data_dependencie[individual.hash] = compute_data_dependency_fitness(individual, env.data_dependencies)
+            else:
+                data_dependencie[individual.hash] = 0.0
         
         
         for individual in self.population.individuals:
             individual_hash = individual.hash
-            fitness_scores[individual_hash] = data_dependencie[individual_hash] * self.data_dependency_weight + (branch_coverage[individual_hash] * self.branch_weight * (unique_contributions[individual_hash] +1) * self.unique_branch_weight)
+            fitness_scores[individual_hash] = divfuzz_fitness_value(
+                f_delta=data_dependencie[individual_hash],
+                f_beta=branch_coverage[individual_hash],
+                f_mu=unique_contributions[individual_hash],
+                d=self.data_dependency_weight,
+                b=self.branch_weight,
+                u=self.unique_branch_weight,
+                use_unique=self.use_unique,
+            )
         
         return fitness_scores
         
